@@ -329,6 +329,7 @@ func _process(dt: float) -> void:
 		energy_fill.color = Color("ff5a4a") if e < 0.3 else (Color("ffd23f") if e < 0.6 else Color("7be07b"))
 		energy_fill.modulate.a = (0.45 + 0.55 * abs(sin(play_time * 10.0))) if low else 1.0
 		energy_label.text = ("SHIFT  —  you are a %s" % room.player.form_name.to_upper()) if room.player.form != "" else ("SHIFT" if e >= 0.15 else "SHIFT  (recharging...)")
+		if room.player.form == "shoes": energy_label.text += "   ·   MUD: %d steps left" % room.mud_left
 	_toast_t -= dt
 	toast_label.modulate.a = clamp(_toast_t * 2.0, 0.0, 1.0)
 	if hover_label.text != "":

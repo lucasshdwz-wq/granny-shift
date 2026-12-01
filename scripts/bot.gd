@@ -16,6 +16,7 @@ func _ready() -> void:
 	elif mode == "shots": await shots()
 	elif mode == "all": await all_rooms()
 	elif mode == "escape": await escape_test()
+	elif mode == "mud": await mud_test()
 	say("DONE")
 	get_tree().quit()
 
@@ -314,3 +315,41 @@ func escape_test() -> void:
 	while r.player.energy < 0.99 and t < 10.0:
 		await get_tree().physics_frame; t += get_physics_process_delta_time()
 	say("refilled in %.1fs (expect ~6s)" % t)
+
+func mud_test() -> void:
+	game.start_game(1)
+	await wait_room(1)
+	var r := room()
+	r.granny.disabled = true
+	var s: Prop = nearest("shoes")
+	await walk_to(s.global_position + Vector3(0, 0, 0.6), 0.4)
+	r.player.become(s)
+	var p0 := r.player.global_position
+	await walk_to(p0 + Vector3(4.0, 0, 0), 0.3, 8.0, true)
+	await walk_to(p0 + Vector3(8.0, 0, 0), 0.3, 8.0, true)
+	say("prints made=%d (max 14) mud_left=%d" % [r.prints.size(), r.mud_left])
+	var first: Vector3 = r.prints[0].n.global_position
+	r.player.unbecome(true)
+	r.player.global_position = Vector3(1.0, 0, 1.0)
+	var g := r.granny
+	g.disabled = false; g.active = true; g.visible = true; g.grace = 999.0
+	g.global_position = first + Vector3(-2.5, 0, 0); g.rotation.y = atan2(-1.0, 0.0)
+	g.state = "look"; g._wait = 3.0; g._look_base = g.rotation.y
+	var t := 0.0
+	while g.state != "track" and t < 4.0:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+	say("sees trail -> state=%s after %.1fs" % [g.state, t])
+	t = 0.0
+	while g.state == "track" and t < 15.0:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+	say("followed to end in %.1fs, now %s, at %s" % [t, g.state, g.global_position.snapped(Vector3.ONE * 0.1)])
+	g.global_position = first + Vector3(-2.5, 0, 0); g.rotation.y = atan2(-1.0, 0.0)
+	g.state = "look"; g._wait = 3.0; g._look_base = g.rotation.y
+	t = 0.0
+	var again := false
+	while t < 2.5:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+		if g.state == "track": again = true
+	say("same trail again -> followed again=%s (expect false)" % again)
+	await get_tree().create_timer(9.0).timeout
+	say("after ~13s prints left=%d (expect 0)" % r.prints.size())

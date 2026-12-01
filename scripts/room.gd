@@ -561,7 +561,7 @@ func _update_hover() -> void:
 		var extra := ""
 		extra = {"yarn": "\nrolls fast, fits under tables", "clock": "\nE = leave a ringing clock",
 			"tv": "\nE = leave a blaring TV", "washer": "\nE = leave a rumbling washer", "lamp": "\nE = lights out!",
-			"speaker": "\nE = lullaby (sends Granny to sleep, once)", "shoes": "\nleaves footprints Granny must follow",
+			"speaker": "\nE = lullaby (sends Granny to sleep, once)", "shoes": "\nleaves a short muddy trail Granny follows once",
 			"cat": "\nGranny ignores cats (the real cat doesn't)"}.get(hovered.kind, "")
 		game.show_hover(("CLICK: become %s" % what) + extra if near else "%s · too far, sneak closer" % what, near)
 	else:
@@ -612,7 +612,7 @@ func _use_power() -> void:
 			else:
 				_lullaby()
 		"shoes":
-			toast("Just walk! The shoes leave footprints. If Granny sees them, she follows them to the end.")
+			toast("Just walk! %d muddy steps left. If Granny sees a NEW trail she follows it to the end (once)." % mud_left)
 		"yarn":
 			if hold_sneeze(): return
 			toast("Yarn balls have no E power, but they roll fast and fit under tables!")
@@ -646,8 +646,17 @@ func is_dark() -> bool:
 	return dark_t > 0.0
 
 # ---------------------------------------------------------------- footprints (shoes)
+const MUD_STEPS := 14       # footprints per pair of shoes
+const MUD_TIME := 12.0      # seconds a footprint lasts
+var _trail := 0
+var mud_left := 0
+var _last_form := ""
+
 func _update_prints(dt: float) -> void:
-	if player.form == "shoes" and player.moving and can_move():
+	if player.form == "shoes" and _last_form != "shoes":
+		_trail += 1; mud_left = MUD_STEPS
+	_last_form = player.form
+	if player.form == "shoes" and player.moving and can_move() and mud_left > 0:
 		var pp := player.global_position
 		_print_dist += Vector2(pp.x - _last_pp.x, pp.z - _last_pp.z).length()
 		if _print_dist > 0.3:
@@ -657,29 +666,39 @@ func _update_prints(dt: float) -> void:
 			var ang := atan2(v.x, v.y)
 			var side := Vector3(cos(ang), 0, -sin(ang)) * 0.08 * _print_side
 			var n := MeshInstance3D.new(); n.mesh = Toy.cyl(0.05, 0.05, 0.01)
-			n.material_override = Toy.mat(Color("3a2618"), 0.9)
+			var m := StandardMaterial3D.new(); m.albedo_color = Color("3a2618"); m.roughness = 0.9
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			n.material_override = m
 			n.scale = Vector3(0.75, 1, 1.5); n.rotation.y = ang
 			add_child(n); n.global_position = pp + side + Vector3(0, 0.012, 0)
 			_print_id += 1
-			prints.append({"n": n, "t": 0.0, "id": _print_id})
+			mud_left -= 1
+			prints.append({"n": n, "t": 0.0, "id": _print_id, "trail": _trail})
+			if mud_left == 0: toast("Out of mud! Become the shoes again for a fresh trail.")
 	_last_pp = player.global_position
 	for i in range(prints.size() - 1, -1, -1):
 		var f = prints[i]
 		f.t += dt
-		if f.t > 30.0:
+		if f.t > MUD_TIME - 3.0:
+			(f.n.material_override as StandardMaterial3D).albedo_color.a = clamp((MUD_TIME - f.t) / 3.0, 0.0, 1.0)
+		if f.t > MUD_TIME:
 			f.n.queue_free(); prints.remove_at(i)
 
-## The newest footprint Granny can see from where she stands (or null).
-func visible_print(from: Vector3, fwd: Vector3, rng: float, ang: float):
+## The newest footprint Granny can see from where she stands, from a trail she hasn't followed yet.
+func visible_print(from: Vector3, fwd: Vector3, rng: float, ang: float, done: Dictionary):
 	for i in range(prints.size() - 1, -1, -1):
+		if done.has(prints[i].trail): continue
 		var p: Vector3 = prints[i].n.global_position
 		var to := p - from; to.y = 0
 		if to.length() < rng and rad_to_deg(fwd.angle_to(to)) < ang:
 			return prints[i]
 	return null
 
-func trail_end() -> Vector3:
-	return prints[-1].n.global_position if prints.size() > 0 else Vector3.INF
+## Where a trail ends (its newest footprint), or INF if it has faded away.
+func trail_end(trail: int) -> Vector3:
+	for i in range(prints.size() - 1, -1, -1):
+		if prints[i].trail == trail: return prints[i].n.global_position
+	return Vector3.INF
 
 # ---------------------------------------------------------------- glasses on tables
 var _ut: Prop = null          # glass table we're hiding under
@@ -990,7 +1009,7 @@ func _tutorial(ev: String) -> void:
 				tut = 9; game.tip(done)
 		1:
 			if ev == "start":
-				tut = 1; game.tip("New trick: SHOES (by the door mat).\nWalk as shoes and you leave MUDDY FOOTPRINTS.\nIf Granny spots them she must follow them to the very END!")
+				tut = 1; game.tip("New trick: SHOES (by the door mat).\nWalk as shoes and you leave a short MUDDY TRAIL (it dries up fast).\nIf Granny spots a new trail she follows it to the END. Lure her away!")
 			elif ev == "coin" and coins.is_empty():
 				tut = 9; game.tip(done + "\nGranny can't follow you into the elevator.")
 		2:

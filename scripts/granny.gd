@@ -42,7 +42,9 @@ var _saw_shift := false          # chase: she watched you turn into something
 var _prev_form := ""
 var chases := 0
 var sleep_t := 0.0
-var _tracked := -1               # id of the newest footprint she already followed
+var _done_trails := {}           # muddy trails she already followed (each only once)
+var _trail := -1
+var _trail_end := Vector3.INF
 const LINES_TRACK := ["Who's been tracking MUD in my house?!", "Footprints?! Show yourself!", "Muddy shoes! On my clean floor!"]
 var _chase_t := 0.0
 const CHASE_MAX := 7.0           # then she runs out of breath
@@ -143,10 +145,11 @@ func _physics_process(dt: float) -> void:
 		return
 	saw_player = grace <= 0.0 and not room.player_safe() and _can_see_player()
 	# footprints: she must follow them to the end before anything else
-	if state in ["patrol", "look", "suspicious"]:
+	if state in ["patrol", "look", "suspicious", "investigate"]:
 		var fwd := -global_transform.basis.z; fwd.y = 0
-		var fp = room.visible_print(global_position, fwd, _range(), view_angle + 10.0)
-		if fp != null and fp.id > _tracked:
+		var fp = room.visible_print(global_position, fwd, _range(), view_angle + 10.0, _done_trails)
+		if fp != null:
+			_trail = fp.trail; _trail_end = fp.n.global_position
 			state = "track"
 			say(LINES_TRACK.pick_random(), 2.4)
 			Sfx.play("huh", -4.0)
@@ -312,13 +315,16 @@ func fall_asleep(t: float) -> void:
 
 ## Following footprints to the very end of the trail.
 func _track_logic(dt: float) -> void:
-	var end: Vector3 = room.trail_end()
+	var end: Vector3 = room.trail_end(_trail)
+	if end == Vector3.INF: end = _trail_end      # dried up: go where she last saw it end
+	else: _trail_end = end
 	if end == Vector3.INF:
+		_done_trails[_trail] = true
 		_go_patrol(); return
 	agent.target_position = end
 	var v := Vector3.ZERO
 	if global_position.distance_to(end) < 0.7 or agent.is_navigation_finished():
-		_tracked = room.prints[-1].id
+		_done_trails[_trail] = true
 		state = "look"; _wait = 2.2; _look_base = rotation.y
 		say(["Hmph. The trail ends here...", "Where did those feet go?!", "Mud everywhere. Somebody's in for it."].pick_random(), 2.2)
 	else:

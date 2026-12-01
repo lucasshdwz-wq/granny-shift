@@ -7,6 +7,8 @@ var room_i := 0
 var catches := 0
 var room_catches := 0
 var play_time := 0.0
+var room_stars: Array = []
+var story_box: Control
 var ui: CanvasLayer
 var title_box: Control
 var hud: Control
@@ -42,7 +44,7 @@ func _ready() -> void:
 
 func _inputs() -> void:
 	var map := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN],
-		"back": [KEY_SPACE], "power": [KEY_E], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P], "mute": [KEY_M]}
+		"back": [KEY_SPACE], "power": [KEY_E], "turn_l": [KEY_Q], "turn_r": [KEY_F], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P], "mute": [KEY_M]}
 	for act in map:
 		if not InputMap.has_action(act): InputMap.add_action(act)
 		for k in map[act]:
@@ -90,7 +92,7 @@ func _build_ui() -> void:
 	# HUD
 	hud = Control.new(); hud.set_anchors_preset(Control.PRESET_FULL_RECT); hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(hud)
-	info_label = _label("", 24, Color("ffe7a8"), 8)
+	info_label = _label("", 21, Color("ffe7a8"), 8)
 	info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	info_label.position = Vector2(24, 16)
 	hud.add_child(info_label)
@@ -99,10 +101,10 @@ func _build_ui() -> void:
 	tip_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	tip_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	tip_panel.position.y = 14
-	tip_label = _label("", 23, Color("fff4dc"))
+	tip_label = _label("", 20, Color("fff4dc"))
 	tip_panel.add_child(tip_label)
 	hud.add_child(tip_panel)
-	var keys := _label("WASD  sneak     CLICK object  become it     SPACE  back to thief     E  clock power     R  restart     ESC  pause", 17, Color(1, 1, 1, 0.75), 6)
+	var keys := _label("WASD  sneak     CLICK object  become it     SPACE  back to thief     Q / F  turn     E  power / ride elevator     R  restart     ESC  pause", 17, Color(1, 1, 1, 0.75), 6)
 	keys.set_anchors_preset(Control.PRESET_CENTER_BOTTOM); keys.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	keys.position.y = -34
 	hud.add_child(keys)
@@ -131,12 +133,20 @@ func _build_ui() -> void:
 	var t2 := _label("SHIFT", 110, Color.WHITE, 24); title_box.add_child(t2)
 	title_box.add_child(_label("Sneak into Granny's house. Turn into her furniture.\nDon't move while she's looking!", 26, Color("e8def5"), 8))
 	title_box.add_child(_spacer(20))
-	var play := _button("PLAY", func(): start_game(0))
+	var play := _button("PLAY", func(): _show_story())
 	title_box.add_child(_center(play))
 	title_box.add_child(_spacer(10))
 	title_box.add_child(_label("WASD to sneak   ·   CLICK an object to become it   ·   SPACE to turn back", 20, Color(1, 1, 1, 0.7), 6))
 	title_box.add_child(_label("A game for GitHub Game Off 2026 · theme: SHIFT", 16, Color(1, 1, 1, 0.45), 4))
 	ui.add_child(title_box)
+	# story
+	story_box = _menu_box()
+	story_box.add_child(_label("THE HEIST", 64, Color("f3c94b"), 18))
+	story_box.add_child(_label("Granny Grimsby keeps the biggest RUBY in town\non her bedside table. Upstairs. Past her cat.\n\nYou're a tiny thief with one trick:\nyou can SHIFT into any object in her house.\n\nSneak in through the garden, steal the Ruby,\nand get out through the garden gate.\n10 rooms. 1 grumpy granny. Don't move while she's looking!", 26, Color("e8def5"), 8))
+	story_box.add_child(_spacer(18))
+	story_box.add_child(_center(_button("LET'S GO", func(): start_game(0))))
+	story_box.visible = false
+	ui.add_child(story_box)
 	# pause
 	pause_box = _menu_box()
 	pause_box.add_child(_label("PAUSED", 72, Color.WHITE, 18))
@@ -151,7 +161,7 @@ func _build_ui() -> void:
 	# end
 	end_box = _menu_box()
 	end_box.add_child(_label("YOU STOLE GRANNY'S RUBY!", 64, Color("ff6b88"), 18))
-	end_text = _label("", 30, Color.WHITE, 8)
+	end_text = _label("", 21, Color.WHITE, 8)
 	end_box.add_child(end_text)
 	end_box.add_child(_spacer(16))
 	end_box.add_child(_center(_button("PLAY AGAIN", func(): start_game(0))))
@@ -176,7 +186,7 @@ func _center(c: Control) -> Control:
 func _show_title() -> void:
 	state = "title"
 	if room: room.queue_free(); room = null
-	hud.visible = false; end_box.visible = false; pause_box.visible = false
+	hud.visible = false; end_box.visible = false; pause_box.visible = false; story_box.visible = false
 	title_box.visible = true
 	_backdrop()
 	_fade_to(0.55, 0.6)
@@ -184,17 +194,24 @@ func _show_title() -> void:
 func _backdrop() -> void:
 	# a living room behind the title, with Granny wandering
 	room = Room.new()
-	room.setup(self, Levels.ROOMS[1], 1)
+	room.setup(self, Levels.ROOMS[3], 3)
 	add_child(room)
 	room.tut = 0
 	room.follow = false
 	room.player.visible = false
 	room.player.global_position = Vector3(-50, 0, -50)
 
+func _show_story() -> void:
+	title_box.visible = false
+	story_box.visible = true
+	Sfx.play("click", -4.0)
+
 func start_game(i: int) -> void:
 	Sfx.start_music()
 	catches = 0; play_time = 0.0
-	title_box.visible = false; end_box.visible = false
+	room_stars = []
+	for k in Levels.ROOMS.size(): room_stars.append(0)
+	title_box.visible = false; end_box.visible = false; story_box.visible = false
 	load_room(i)
 
 func load_room(i: int) -> void:
@@ -216,7 +233,19 @@ func load_room(i: int) -> void:
 	tw.tween_interval(1.4)
 	tw.tween_property(card, "modulate:a", 0.0, 0.5)
 
+func room_score() -> int:
+	return 1 + (1 if room_catches == 0 else 0) + (1 if room and room.denture_got else 0)
+
+func total_stars() -> int:
+	var t := 0
+	for v in room_stars: t += v
+	return t
+
 func room_done() -> void:
+	if room_stars.size() > room_i:
+		room_stars[room_i] = max(room_stars[room_i], room_score())
+		var st: int = room_stars[room_i]
+		toast("Room cleared!  " + "★".repeat(st) + "☆".repeat(3 - st))
 	if room_i >= Levels.ROOMS.size() - 1:
 		_ending()
 	else:
@@ -234,9 +263,17 @@ func _ending() -> void:
 	await _fade_to(0.7, 0.8)
 	hud.visible = false
 	var m := int(play_time) / 60; var s := int(play_time) % 60
-	var stars := 3 if catches == 0 else (2 if catches <= 3 else 1)
-	var rank: String = ["", "Clumsy Burglar", "Sneaky Lamp", "Master of Disguise"][stars]
-	end_text.text = "Time  %d:%02d      Caught  %d time%s\n%s   %s" % [m, s, catches, "" if catches == 1 else "s", "★".repeat(stars) + "☆".repeat(3 - stars), rank]
+	var stars := total_stars()
+	var mx := Levels.ROOMS.size() * 3
+	var rank := "Clumsy Burglar"
+	if stars >= mx: rank = "LEGENDARY GRANNY ROBBER"
+	elif stars >= 24: rank = "Master of Disguise"
+	elif stars >= 18: rank = "Furniture Ninja"
+	elif stars >= 13: rank = "Sneaky Lamp"
+	var rows := ""
+	for k in room_stars.size():
+		rows += "%s  %s\n" % [("★".repeat(room_stars[k]) + "☆".repeat(3 - room_stars[k])), Levels.ROOMS[k].name]
+	end_text.text = "%s\nStars  %d / %d      Time  %d:%02d      Caught  %d time%s\n\nRANK:  %s\n\n(Stars: 1 for each room, +1 if Granny never caught you there,\n+1 for finding her secret GOLDEN DENTURES.)" % [rows, stars, mx, m, s, catches, "" if catches == 1 else "s", rank]
 	end_box.visible = true
 
 func _fade_to(a: float, t: float) -> void:
@@ -261,7 +298,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	_frames += 1
-	if state == "play": play_time += dt
+	if state == "play":
+		play_time += dt
+		if _frames % 15 == 0: _hud_time()
 	_toast_t -= dt
 	toast_label.modulate.a = clamp(_toast_t * 2.0, 0.0, 1.0)
 	if hover_label.text != "":
@@ -281,7 +320,19 @@ func update_hud() -> void:
 		t += "\nCoins  %d / %d" % [room.coins_got, room.coins_total]
 	else:
 		t += "\nRuby  %s" % ("GOT IT!" if room.has_ruby else "not yet")
+	t += "\nSecret  %s" % ("★ found!" if room.denture_got else "?")
+	t += "\nStars  %d" % total_stars()
 	info_label.text = t
+
+func _hud_time() -> void:
+	if room == null or not hud.visible: return
+	var m := int(play_time) / 60; var s := int(play_time) % 60
+	var lines := info_label.text.split("\n")
+	var base := []
+	for l in lines:
+		if not l.begins_with("Time"): base.append(l)
+	base.append("Time  %d:%02d" % [m, s])
+	info_label.text = "\n".join(base)
 
 func tip(t: String, flash := false) -> void:
 	tip_label.text = t

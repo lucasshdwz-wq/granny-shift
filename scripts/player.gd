@@ -20,6 +20,7 @@ var _step_t := 0.0
 var _roll := 0.0
 var _squash := 0.0
 var shape: CollisionShape3D
+var stun := 0.0
 
 func _ready() -> void:
 	collision_layer = 16
@@ -53,6 +54,8 @@ func _physics_process(dt: float) -> void:
 	var spd := SPEED
 	if form == "yarn": spd = BALL_SPEED
 	elif form != "": spd = HOP_SPEED
+	if stun > 0.0:
+		stun -= dt; inp = Vector2.ZERO
 	var want := Vector3(inp.x, 0, inp.y) * spd
 	var accel := 18.0 if form != "yarn" else 9.0
 	velocity.x = move_toward(velocity.x, want.x, accel * dt * spd)
@@ -159,6 +162,15 @@ func become(p: Prop) -> void:
 		_restore_shape()
 	room.poof(global_position + Vector3(0, 0.5, 0))
 	Sfx.play("poof", -4.0, randf_range(0.95, 1.1))
+
+## Q / F: turn the object you've become.
+func turn(dir: int) -> void:
+	if disguise == null:
+		return
+	var tw := create_tween()
+	tw.tween_property(disguise, "rotation:y", disguise.rotation.y + dir * PI / 4.0, 0.15)
+	_squash = 0.25
+	Sfx.play("tick", -6.0, 0.8)
 
 func unbecome() -> bool:
 	if form == "": return false

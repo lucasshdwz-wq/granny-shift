@@ -33,6 +33,23 @@ var _shake := 0.0
 var _cam_base := Vector3.ZERO
 var _t := 0.0
 var follow := true
+const L_GBAR := 8         # elevator doorway: blocks Granny and the cat, not the thief
+var lift_doors: Array = []
+var lift_lamp: MeshInstance3D
+var in_lift := false
+var lights: Array = []    # [light, normal energy]
+var dark_t := 0.0
+var lamp_cd := 0.0
+var speaker_used := false
+var prints: Array = []    # footprints: {n: Node3D, t: float}
+var _print_dist := 0.0
+var _print_side := 1.0
+var _last_pp := Vector3.ZERO
+var kitty: Kitty
+var denture: Node3D
+var denture_got := false
+var room_time := 0.0
+var glasses: Array = []   # fragile things on tables: {n, table: Prop, fallen}
 
 static func special(src: String) -> Node3D:
 	match src:
@@ -40,6 +57,12 @@ static func special(src: String) -> Node3D:
 		"@yarn2": return Toy.make_yarn(Color("5b8fd9"))
 		"@yarn3": return Toy.make_yarn(Color("e6b84a"))
 		"@clock": return Toy.make_clock()
+		"@shoes": return Toy.make_shoes()
+		"@cat": return Toy.make_cat(Color("8a8a96")).root
+		"@bush": return Toy.make_bush()
+		"@gnome": return Toy.make_gnome()
+		"@glass": return Toy.make_glass(false)
+		"@vase": return Toy.make_glass(true)
 	return Node3D.new()
 
 func setup(g, d: Dictionary, i: int) -> void:
@@ -56,7 +79,7 @@ func _ready() -> void:
 	nm.cell_size = 0.1; nm.cell_height = 0.1
 	nm.agent_radius = 0.35; nm.agent_height = 1.4; nm.agent_max_climb = 0.2
 	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
-	nm.geometry_collision_mask = Prop.L_SOLID | Prop.L_LOW
+	nm.geometry_collision_mask = Prop.L_SOLID | Prop.L_LOW | L_GBAR
 	nav.navigation_mesh = nm
 	add_child(nav)
 	_build_shell()
@@ -81,6 +104,12 @@ func _ready() -> void:
 	if gc.late:
 		granny.active = false
 		granny.visible = false
+	if data.has("cat"):
+		kitty = Kitty.new()
+		kitty.room = self; kitty.player = player; kitty.granny = granny
+		add_child(kitty)
+		kitty.patrol = data.cat.patrol
+		kitty.global_position = data.cat.spawn
 	_build_camera()
 	_tutorial("start")
 
@@ -114,13 +143,18 @@ func _build_env() -> void:
 	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	moon.directional_shadow_max_distance = 30.0
 	moon.rotation_degrees = Vector3(-55, -35, 0)
+	if data.get("outdoor", false):
+		moon.light_energy = 0.6
+		e.ambient_light_energy = 0.65
 	add_child(moon)
+	lights.append([moon, moon.light_energy])
 	for l in data.lights:
 		var o := OmniLight3D.new()
 		o.position = l[0]; o.light_color = l[1]; o.light_energy = l[2]; o.omni_range = l[3]
 		o.shadow_enabled = l[4]
 		o.omni_attenuation = 1.2
 		add_child(o)
+		lights.append([o, o.light_energy])
 
 func _box(size: Vector3, pos: Vector3, mat: Material, layer := Prop.L_SOLID, parent: Node = null) -> StaticBody3D:
 	var sb := StaticBody3D.new()
@@ -173,12 +207,23 @@ func _build_props() -> void:
 		if disg:
 			if not kinds.has(kind): kinds[kind] = []
 			kinds[kind].append(Vector3(row[1], 0, row[2]))
+		if low and flags.contains("g"):
+			# fragile things on top of this table
+			for k in 2:
+				var gl := Room.special("@vase" if k == 0 else "@glass")
+				add_child(gl)
+				var off := Vector3((k - 0.5) * p.size.x * 0.45, p.size.y, randf_range(-0.15, 0.15)).rotated(Vector3.UP, p.rotation.y)
+				gl.position = p.position + off
+				glasses.append({"n": gl, "table": p, "fallen": false, "base": gl.position})
 
 func _nice(k: String) -> String:
 	return {"chair": "chair", "bin": "bin", "plant": "plant", "lamp": "lamp", "box": "box", "speaker": "speaker",
-		"armchair": "armchair", "yarn": "yarn ball", "clock": "alarm clock"}.get(k, k)
+		"armchair": "armchair", "yarn": "yarn ball", "clock": "alarm clock", "shoes": "pair of shoes", "cat": "cat",
+		"bush": "bush", "gnome": "garden gnome", "tv": "TV", "washer": "washing machine", "towel": "towel",
+		"bear": "teddy bear", "coat": "coat rack", "toilet": "toilet"}.get(k, k)
 
 func _build_window() -> void:
+	if data.get("window_x", -1.0) < 0.0: return
 	var x: float = data.window_x
 	var root := Node3D.new(); root.position = Vector3(x, 1.55, 0.02); add_child(root)
 	var pane := MeshInstance3D.new(); pane.mesh = Toy.boxm(Vector3(1.3, 1.1, 0.02))
@@ -208,40 +253,66 @@ func _build_window() -> void:
 	sp.spot_angle = 24.0; sp.position = Vector3(x, 2.4, 0.3); sp.rotation_degrees = Vector3(-55, 0, 0)
 	add_child(sp)
 
+## The exit is a little elevator in the east wall. Granny can't get in.
 func _build_door() -> void:
 	var ez: float = data.exit_z
-	var root := Node3D.new(); root.position = Vector3(W, 0, ez); add_child(root)
-	var fr := Toy.mat(Color("f0e6d2"), 0.6)
-	for s in [[Vector3(0.3, 2.2, 0.1), Vector3(0, 1.1, -0.64)], [Vector3(0.3, 2.2, 0.1), Vector3(0, 1.1, 0.64)], [Vector3(0.3, 0.12, 1.38), Vector3(0, 2.16, 0)]]:
-		var b := MeshInstance3D.new(); b.mesh = Toy.boxm(s[0]); b.material_override = fr; b.position = s[1]; root.add_child(b)
-	door_panel = StaticBody3D.new()
-	door_panel.collision_layer = Prop.L_SOLID
-	var dm := MeshInstance3D.new(); dm.mesh = Toy.boxm(Vector3(0.08, 2.08, 1.18)); dm.material_override = Toy.mat(Color("7a4b2e"), 0.5)
-	door_panel.add_child(dm)
-	for py in [0.55, 1.45]:
-		var pan := MeshInstance3D.new(); pan.mesh = Toy.boxm(Vector3(0.1, 0.62, 0.86)); pan.material_override = Toy.mat(Color("6a3f25"), 0.5)
-		pan.position.y = py - 1.04; door_panel.add_child(pan)
-	var knob := MeshInstance3D.new(); knob.mesh = Toy.sphere(0.05); knob.material_override = Toy.mat(Color("e0b64a"), 0.25)
-	knob.position = Vector3(-0.08, -0.05, 0.42); door_panel.add_child(knob)
-	var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(0.2, 2.1, 1.2); cs.shape = bs
-	door_panel.add_child(cs)
-	door_panel.position = Vector3(0, 1.04, 0)
-	root.add_child(door_panel)
-	door_glow = Node3D.new(); root.add_child(door_glow)
-	var gm := MeshInstance3D.new(); gm.mesh = Toy.boxm(Vector3(0.05, 2.05, 1.15))
-	gm.material_override = Toy.mat(Color("ffd98a"), 0.5, 2.5); gm.position = Vector3(0.12, 1.03, 0)
-	door_glow.add_child(gm)
-	var gl := OmniLight3D.new(); gl.light_color = Color("ffcf7a"); gl.light_energy = 2.0; gl.omni_range = 3.0
-	gl.position = Vector3(-0.4, 1.2, 0); door_glow.add_child(gl)
-	var lab := Label3D.new(); lab.text = "EXIT"; lab.font_size = 64; lab.outline_size = 16; lab.pixel_size = 0.006
+	var LD := 1.3
+	var metal := Toy.mat(Color("9aa1b4"), 0.3)
+	var trim := Toy.mat(Color("d4a948"), 0.25)
+	_box(Vector3(LD, H, 0.12), Vector3(W + 0.1 + LD / 2, H / 2, ez - 0.66), metal)
+	_box(Vector3(LD, H, 0.12), Vector3(W + 0.1 + LD / 2, H / 2, ez + 0.66), metal)
+	_box(Vector3(0.12, H, 1.44), Vector3(W + 0.16 + LD, H / 2, ez), metal)
+	var fl := MeshInstance3D.new(); fl.mesh = Toy.boxm(Vector3(LD + 0.1, 0.06, 1.24))
+	fl.material_override = Toy.mat(Color("4a3a5a"), 0.6); fl.position = Vector3(W + 0.1 + LD / 2, -0.03, ez); add_child(fl)
+	var bar := _box(Vector3(0.12, H, 1.24), Vector3(W + 0.12, H / 2, ez), metal, L_GBAR)
+	bar.get_child(0).visible = false
+	# gold frame + floor sign
+	for zz in [-0.63, 0.63]:
+		var f := MeshInstance3D.new(); f.mesh = Toy.boxm(Vector3(0.26, 2.15, 0.08)); f.material_override = trim
+		f.position = Vector3(W + 0.05, 1.07, ez + zz); add_child(f)
+	var top := MeshInstance3D.new(); top.mesh = Toy.boxm(Vector3(0.26, 0.1, 1.34)); top.material_override = trim
+	top.position = Vector3(W + 0.05, 2.16, ez); add_child(top)
+	lift_lamp = MeshInstance3D.new(); lift_lamp.mesh = Toy.sphere(0.07)
+	lift_lamp.material_override = Toy.mat(Color("ff4a4a"), 0.3, 2.0); lift_lamp.position = Vector3(W - 0.02, 2.35, ez); add_child(lift_lamp)
+	# sliding doors (solid until the loot is taken)
+	for side in [-1, 1]:
+		var d := StaticBody3D.new(); d.collision_layer = Prop.L_SOLID
+		var dm := MeshInstance3D.new(); dm.mesh = Toy.boxm(Vector3(0.06, 2.05, 0.6)); dm.material_override = Toy.mat(Color("c9ced9"), 0.2)
+		d.add_child(dm)
+		var ln := MeshInstance3D.new(); ln.mesh = Toy.boxm(Vector3(0.07, 2.05, 0.02)); ln.material_override = trim
+		ln.position.z = -side * 0.29; d.add_child(ln)
+		var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(0.12, 2.05, 0.6); cs.shape = bs
+		d.add_child(cs)
+		add_child(d)
+		d.position = Vector3(W + 0.02, 1.03, ez + side * 0.3)
+		d.set_meta("side", side)
+		lift_doors.append(d)
+	door_glow = Node3D.new(); add_child(door_glow)
+	var gl := OmniLight3D.new(); gl.light_color = Color("ffe9b0"); gl.light_energy = 2.2; gl.omni_range = 2.6
+	gl.position = Vector3(W + 0.75, 1.8, ez); door_glow.add_child(gl)
+	var lab := Label3D.new(); lab.text = data.get("exit_label", "ELEVATOR"); lab.font_size = 56; lab.outline_size = 16; lab.pixel_size = 0.006
 	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED; lab.modulate = Color("ffe28a"); lab.outline_modulate = Color("3a2410")
-	lab.position = Vector3(-0.2, 2.6, 0); door_glow.add_child(lab)
+	lab.position = Vector3(W - 0.2, 2.75, ez); door_glow.add_child(lab)
 	door_glow.visible = false
-	var area := Area3D.new(); area.collision_layer = 0; area.collision_mask = 16
-	var ac := CollisionShape3D.new(); var sh := BoxShape3D.new(); sh.size = Vector3(0.9, 2, 1.2); ac.shape = sh
-	area.add_child(ac); area.position = Vector3(W - 0.35, 1, ez)
-	add_child(area)
-	area.body_entered.connect(func(b): if b is Player and exit_open and not frozen: _leave())
+
+func _lift_doors(open: bool) -> void:
+	for d in lift_doors:
+		var side: float = d.get_meta("side")
+		var tw := create_tween()
+		tw.tween_property(d, "position:z", data.exit_z + side * (0.88 if open else 0.3), 0.6).set_trans(Tween.TRANS_SINE)
+
+func player_safe() -> bool:
+	return in_lift
+
+func _ride() -> void:
+	if frozen: return
+	frozen = true
+	player.velocity = Vector3.ZERO
+	_lift_doors(false)
+	Sfx.play("ding", -2.0)
+	granny.say(["Come back here!", "NO! Not the elevator!", "I'll get you next floor!"].pick_random(), 2.0)
+	await get_tree().create_timer(1.1).timeout
+	game.room_done()
 
 func _build_loot() -> void:
 	for c in data.coins:
@@ -254,6 +325,15 @@ func _build_loot() -> void:
 		area.body_entered.connect(func(b): if b is Player: _get_coin(holder))
 		coins.append(holder)
 	coins_total = coins.size()
+	if data.has("denture"):
+		denture = Node3D.new(); var dn := Toy.make_denture(); denture.add_child(dn)
+		add_child(denture); denture.position = data.denture
+		var sp := OmniLight3D.new(); sp.light_color = Color("ffd76a"); sp.light_energy = 0.6; sp.omni_range = 1.0; sp.position.y = 0.2
+		denture.add_child(sp)
+		var area := Area3D.new(); area.collision_layer = 0; area.collision_mask = 16
+		var cs := CollisionShape3D.new(); var sh := SphereShape3D.new(); sh.radius = 0.45; cs.shape = sh; cs.position.y = 0.3
+		area.add_child(cs); denture.add_child(area)
+		area.body_entered.connect(func(b): if b is Player and not denture_got: _get_denture())
 	if data.has("ruby"):
 		ruby = Toy.make_ruby()
 		add_child(ruby); ruby.position = data.ruby
@@ -279,6 +359,25 @@ func can_move() -> bool:
 
 func _process(dt: float) -> void:
 	_t += dt
+	if can_move(): room_time += dt
+	if denture and not denture_got:
+		denture.get_child(0).rotation.y += dt * 2.0
+		denture.get_child(0).position.y = 0.1 + sin(_t * 3.0) * 0.03
+	# elevator
+	var was := in_lift
+	in_lift = exit_open and player.global_position.x > W + 0.25 and abs(player.global_position.z - data.exit_z) < 0.6
+	if in_lift and not was and not frozen:
+		toast("Safe in the elevator! Press  E  to ride it to the next room.")
+	# lights out
+	if dark_t > 0.0:
+		dark_t -= dt
+		if dark_t <= 0.0:
+			for l in lights: l[0].light_energy = l[1]
+			Sfx.play("click", -4.0, 0.8)
+			granny.say("Ah, there we go. Pesky fuses.", 2.0)
+	lamp_cd = max(0.0, lamp_cd - dt)
+	_update_prints(dt)
+	_update_glasses(dt)
 	for c in coins:
 		if is_instance_valid(c) and c.get_child_count() > 0:
 			c.get_child(0).rotation.y += dt * 2.5
@@ -300,8 +399,13 @@ func _process(dt: float) -> void:
 		_tutorial_tick()
 	for d in decoys:
 		if is_instance_valid(d):
-			d.rotation.z = sin(_t * 60.0) * 0.12
-			d.position.y = abs(sin(_t * 30.0)) * 0.04
+			d.get_child(0).rotation.z = sin(_t * 60.0) * 0.06
+			d.get_child(0).position.y = abs(sin(_t * 30.0)) * 0.03
+			var sp = d.get_meta("snd", null)
+			if sp == null or not is_instance_valid(sp) or not sp.playing:
+				d.set_meta("snd", Sfx.play(d.get_meta("kind", "ring"), -1.0))
+			var fl = d.get_meta("flicker", null)
+			if fl: fl.light_energy = 1.2 + randf() * 1.8
 
 func _update_hover() -> void:
 	var h: Prop = null
@@ -323,8 +427,10 @@ func _update_hover() -> void:
 		var near := player.global_position.distance_to(hovered.global_position) <= REACH
 		var what := hovered.nice_name.to_upper()
 		var extra := ""
-		if hovered.kind == "yarn": extra = "\nrolls fast, fits under tables"
-		elif hovered.kind == "clock": extra = "\nE = leave a ringing clock"
+		extra = {"yarn": "\nrolls fast, fits under tables", "clock": "\nE = leave a ringing clock",
+			"tv": "\nE = leave a blaring TV", "washer": "\nE = leave a rumbling washer", "lamp": "\nE = lights out!",
+			"speaker": "\nE = lullaby (sends Granny to sleep, once)", "shoes": "\nleaves footprints Granny must follow",
+			"cat": "\nGranny ignores cats (the real cat doesn't)"}.get(hovered.kind, "")
 		game.show_hover(("CLICK: become %s" % what) + extra if near else "%s · too far, sneak closer" % what, near)
 	else:
 		game.show_hover("", false)
@@ -333,7 +439,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if not can_move(): return
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 		if hovered:
-			if player.global_position.distance_to(hovered.global_position) <= REACH:
+			if in_lift:
+				toast("You're in the elevator! Press E to ride it.")
+			elif player.global_position.distance_to(hovered.global_position) <= REACH:
 				if player.form == "yarn" and player._blocked_above():
 					toast("Roll out from under there first!")
 				else:
@@ -344,13 +452,210 @@ func _unhandled_input(ev: InputEvent) -> void:
 	elif ev.is_action_pressed("back"):
 		if player.unbecome():
 			_tutorial("undisguised")
+	elif ev.is_action_pressed("turn_l"):
+		player.turn(1)
+	elif ev.is_action_pressed("turn_r"):
+		player.turn(-1)
 	elif ev.is_action_pressed("power"):
-		if player.form == "clock":
-			_drop_decoy()
-		elif player.form == "":
-			toast("Turn into an ALARM CLOCK first, then press E.")
+		if in_lift:
+			_ride()
 		else:
-			toast("This object has no power. Only the ALARM CLOCK does (E).")
+			_use_power()
+
+## E: what the object you are can do.
+func _use_power() -> void:
+	match player.form:
+		"clock", "tv", "washer":
+			_drop_decoy(player.form)
+		"lamp":
+			if dark_t > 0.0 or lamp_cd > 0.0:
+				toast("The lamp needs a moment to cool down...")
+			else:
+				_lights_out()
+		"speaker":
+			if speaker_used:
+				toast("The speaker's batteries are flat. One lullaby per room!")
+			else:
+				_lullaby()
+		"shoes":
+			toast("Just walk! The shoes leave footprints. If Granny sees them, she follows them to the end.")
+		"yarn":
+			if hold_sneeze(): return
+			toast("Yarn balls have no E power, but they roll fast and fit under tables!")
+		"cat":
+			toast("You're a cat! Granny ignores cats... but the REAL cat will hiss at you.")
+		"":
+			toast("Turn into an object first. Some objects have a power on  E.")
+		_:
+			toast("This object has no power. Try a clock, lamp, TV, speaker or washing machine.")
+
+func _lights_out() -> void:
+	dark_t = 7.0; lamp_cd = 16.0
+	for l in lights: l[0].light_energy = l[1] * 0.12
+	Sfx.play("click", -2.0)
+	granny.say(["Who turned off the lights?!", "Eh?! I can't see a thing!", "Blasted fuses!"].pick_random(), 2.2)
+	toast("Lights out! Granny can barely see for 7 seconds.")
+	_tutorial("power")
+
+func _lullaby() -> void:
+	speaker_used = true
+	Sfx.play("lullaby", 0.0)
+	var slept := false
+	if granny.active and granny.global_position.distance_to(player.global_position) < 8.0:
+		granny.fall_asleep(9.0); slept = true
+	if kitty and kitty.global_position.distance_to(player.global_position) < 8.0:
+		kitty.fall_asleep(9.0); slept = true
+	toast("Lullaby! " + ("Night night... she's asleep for a few seconds. GO!" if slept else "...but nobody was close enough to hear it."))
+	_tutorial("power")
+
+func is_dark() -> bool:
+	return dark_t > 0.0
+
+# ---------------------------------------------------------------- footprints (shoes)
+func _update_prints(dt: float) -> void:
+	if player.form == "shoes" and player.moving and can_move():
+		var pp := player.global_position
+		_print_dist += Vector2(pp.x - _last_pp.x, pp.z - _last_pp.z).length()
+		if _print_dist > 0.3:
+			_print_dist = 0.0
+			_print_side *= -1.0
+			var v := Vector2(player.velocity.x, player.velocity.z)
+			var ang := atan2(v.x, v.y)
+			var side := Vector3(cos(ang), 0, -sin(ang)) * 0.08 * _print_side
+			var n := MeshInstance3D.new(); n.mesh = Toy.cyl(0.05, 0.05, 0.01)
+			n.material_override = Toy.mat(Color("3a2618"), 0.9)
+			n.scale = Vector3(0.75, 1, 1.5); n.rotation.y = ang
+			add_child(n); n.global_position = pp + side + Vector3(0, 0.012, 0)
+			prints.append({"n": n, "t": 0.0, "id": prints.size() + int(_t * 1000)})
+	_last_pp = player.global_position
+	for i in range(prints.size() - 1, -1, -1):
+		var f = prints[i]
+		f.t += dt
+		if f.t > 30.0:
+			f.n.queue_free(); prints.remove_at(i)
+
+## The newest footprint Granny can see from where she stands (or null).
+func visible_print(from: Vector3, fwd: Vector3, rng: float, ang: float):
+	for i in range(prints.size() - 1, -1, -1):
+		var p: Vector3 = prints[i].n.global_position
+		var to := p - from; to.y = 0
+		if to.length() < rng and rad_to_deg(fwd.angle_to(to)) < ang:
+			return prints[i]
+	return null
+
+func trail_end() -> Vector3:
+	return prints[-1].n.global_position if prints.size() > 0 else Vector3.INF
+
+# ---------------------------------------------------------------- glasses on tables
+var _ut: Prop = null          # glass table we're hiding under
+var _wob := 0.0
+var _sneeze_t := 4.0
+var _sneeze_win := 0.0
+var _wob_lab: Label3D
+var _bump_cd := 0.0
+
+func _glass_tables() -> Array:
+	var out := []
+	for g in glasses:
+		if not g.fallen and not out.has(g.table): out.append(g.table)
+	return out
+
+func _under(t: Prop) -> bool:
+	var local := t.to_local(player.global_position)
+	return abs(local.x) < t.size.x * 0.5 + 0.05 and abs(local.z) < t.size.z * 0.5 + 0.05
+
+## Under a table with glasses on top: keep steady (don't move, hold in sneezes with E) or they fall.
+func _update_glasses(dt: float) -> void:
+	_bump_cd -= dt
+	if frozen: return
+	# bumping into a glass table hard knocks them over
+	if _bump_cd <= 0.0 and player.velocity.length() > 2.0:
+		for i in player.get_slide_collision_count():
+			var col = player.get_slide_collision(i).get_collider()
+			if col is Prop and _glass_tables().has(col):
+				_bump_cd = 1.0
+				if col.has_meta("bumped"):
+					_wobble_table(col, 1.0)
+				else:
+					col.set_meta("bumped", true)
+					_wobble_table(col, 0.55)
+	var now: Prop = null
+	if player.form == "yarn":
+		for t in _glass_tables():
+			if _under(t): now = t; break
+	if now != _ut:
+		_ut = now; _wob = 0.0 if now else _wob
+		_sneeze_t = randf_range(2.5, 4.0); _sneeze_win = 0.0
+		if now:
+			if player.velocity.length() > 4.2: _wob = 0.45
+			if not _wob_lab:
+				_wob_lab = Label3D.new(); _wob_lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				_wob_lab.font_size = 48; _wob_lab.outline_size = 14; _wob_lab.pixel_size = 0.006; _wob_lab.no_depth_test = true
+				add_child(_wob_lab)
+	if _wob_lab: _wob_lab.visible = _ut != null
+	if _ut == null:
+		return
+	_wob += dt * (0.55 if player.moving else -0.2)
+	_sneeze_t -= dt
+	if _sneeze_t <= 0.0 and _sneeze_win <= 0.0:
+		_sneeze_win = 1.1
+		Sfx.play("wobble", -6.0, 1.4)
+	if _sneeze_win > 0.0:
+		_sneeze_win -= dt
+		if _sneeze_win <= 0.0:
+			_wob += 0.6; _sneeze_t = randf_range(3.0, 5.0)
+			toast("ACHOO! The glasses rattle!")
+			Sfx.play("wobble", -2.0)
+	_wob = clamp(_wob, 0.0, 1.0)
+	for g in glasses:
+		if g.table == _ut and not g.fallen:
+			g.n.rotation.z = sin(_t * 30.0) * 0.12 * _wob
+	var bars := int(round((1.0 - _wob) * 6))
+	_wob_lab.position = _ut.global_position + Vector3(0, _ut.size.y + 0.75, 0)
+	if _sneeze_win > 0.0:
+		_wob_lab.text = "Ah... ahh...  press E!"; _wob_lab.modulate = Color("ffd54a")
+	else:
+		_wob_lab.text = "STEADY  [" + "|".repeat(bars * 2) + " ".repeat((6 - bars) * 2) + "]"; _wob_lab.modulate = Color("8affb0").lerp(Color("ff5a4a"), _wob)
+	if _wob >= 1.0:
+		_wobble_table(_ut, 1.0)
+
+func hold_sneeze() -> bool:
+	if _ut == null or _sneeze_win <= 0.0: return false
+	_sneeze_win = 0.0; _sneeze_t = randf_range(3.0, 5.5)
+	toast("...phew. Held it in!")
+	return true
+
+func _wobble_table(t: Prop, amount: float) -> void:
+	if amount < 1.0:
+		# a nudge: they wobble, and fall if it was a big bump
+		for g in glasses:
+			if g.table == t and not g.fallen:
+				var tw := create_tween()
+				tw.tween_property(g.n, "rotation:z", 0.35, 0.08); tw.tween_property(g.n, "rotation:z", -0.25, 0.1); tw.tween_property(g.n, "rotation:z", 0.0, 0.12)
+		Sfx.play("wobble", -4.0)
+		if amount < 0.7: 
+			toast("Careful! You bumped the table!")
+			if t == _ut: _wob += amount
+			return
+	# CRASH
+	var first := true
+	for g in glasses:
+		if g.table == t and not g.fallen:
+			g.fallen = true
+			var side := Vector3(randf_range(-1, 1), 0, 0.9).normalized() * (t.size.z * 0.5 + 0.25)
+			var tw := create_tween().set_parallel(true)
+			tw.tween_property(g.n, "position", Vector3(g.n.position.x + side.x, 0.05, g.n.position.z + side.z), 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw.tween_property(g.n, "rotation:x", PI / 2, 0.35)
+			if first:
+				first = false
+				get_tree().create_timer(0.33).timeout.connect(func(): poof(g.n.global_position, Color("cfe8ff")))
+	Sfx.play("smash", 0.0)
+	_shake = 0.6
+	toast("CRASH! The glasses fell! Granny's coming!")
+	_ut = null
+	if _wob_lab: _wob_lab.visible = false
+	granny.alert(t.global_position + Vector3(0, 0, t.size.z * 0.5 + 0.5), false)
+	granny.say(["MY CRYSTAL!", "Who broke my good glasses?!", "That was my WEDDING glass!"].pick_random(), 2.4)
 
 func blends_in(kind: String, pos: Vector3, _who) -> bool:
 	if not kinds.has(kind): return false
@@ -359,18 +664,28 @@ func blends_in(kind: String, pos: Vector3, _who) -> bool:
 			return true
 	return false
 
-func _drop_decoy() -> void:
+func _drop_decoy(kind := "clock") -> void:
 	if decoys.size() > 0:
-		toast("Granny is still busy with your last clock!")
+		toast("Granny is still busy with your last trick!")
 		return
 	var d := Node3D.new()
-	d.add_child(Toy.make_clock())
+	var snd := "ring"
+	match kind:
+		"tv":
+			d.add_child(Prop.build_visual("televisionVintage")); snd = "tv"
+			var gl := OmniLight3D.new(); gl.light_color = Color("8fd0ff"); gl.light_energy = 2.0; gl.omni_range = 2.5; gl.position = Vector3(0, 0.4, -0.5)
+			d.add_child(gl); d.set_meta("flicker", gl)
+		"washer":
+			d.add_child(Prop.build_visual("washer")); snd = "spin"
+		_:
+			d.add_child(Toy.make_clock())
 	add_child(d)
 	d.global_position = player.global_position
+	d.rotation.y = player.disguise.rotation.y if player.disguise else 0.0
 	decoys.append(d)
-	var p := Sfx.play("ring", -2.0)
+	var p := Sfx.play(snd, -1.0)
 	d.set_meta("snd", p)
-	player.form = "clock"
+	d.set_meta("kind", snd)
 	player.unbecome()
 	if granny.active:
 		granny.lure(d)
@@ -394,7 +709,7 @@ func _get_coin(h: Node3D) -> void:
 	if coins_got == 1 and not granny.active:
 		granny.visible = true
 		granny.active = true
-		granny.say("Who's in my kitchen?!", 2.5)
+		granny.say(data.granny.get("late_line", "Who's in my house?!"), 2.5)
 		Sfx.play("huh", -2.0, 0.8)
 	_tutorial("coin")
 	if coins.is_empty():
@@ -414,15 +729,19 @@ func _get_ruby() -> void:
 
 func _open_exit() -> void:
 	exit_open = true
-	Sfx.play("door", -3.0)
-	door_panel.queue_free(); door_panel = null
+	Sfx.play("ding", -3.0)
+	_lift_doors(true)
+	lift_lamp.material_override = Toy.mat(Color("4aff7a"), 0.3, 2.0)
 	door_glow.visible = true
-	toast("The door is open! Sneak out!")
+	toast("The %s is open! Get inside and press E." % ("gate" if "GATE" in data.get("exit_label", "") else "elevator"))
 
-func _leave() -> void:
-	frozen = true
-	Sfx.play("door", -3.0, 1.2)
-	game.room_done()
+func _get_denture() -> void:
+	denture_got = true
+	Sfx.play("sparkle", -2.0)
+	poof(denture.global_position + Vector3(0, 0.2, 0), Color("ffd54a"))
+	denture.queue_free(); denture = null
+	toast("SECRET! Granny's GOLDEN DENTURES! (+1 star)")
+	game.update_hud()
 
 func caught(line: String) -> void:
 	if frozen: return
@@ -467,40 +786,67 @@ func toast(t: String) -> void:
 
 # ---------------------------------------------------------------- tutorial
 func _tutorial(ev: String) -> void:
+	var done := "The way out is open! Get INSIDE and press  E."
 	match index:
 		0:
 			if ev == "start":
-				tut = 1; game.tip("Sneak with  W A S D.\nGrab the gold coin!")
+				tut = 1; game.tip("Granny's house. Her RUBY is upstairs.\nSneak with  W A S D  and grab the gold coins!")
 			elif ev == "coin" and tut == 1:
-				tut = 2; game.tip("Uh oh, Granny's coming!\nPoint your mouse at a CHAIR and CLICK to become one.\nThen DON'T MOVE.", true)
+				tut = 2; game.tip("Uh oh, Granny's out with her torch!\nPoint your mouse at a BUSH or GNOME and CLICK to become it.\nThen DON'T MOVE.", true)
 			elif ev == "disguised" and tut == 2:
 				tut = 3; _tut_t = 0.0
-				game.tip("You're a chair! Granny only notices things that MOVE...\n...or things that look OUT OF PLACE.\nGREEN ring = you blend in.  RED ring = she'll come and poke you.")
+				game.tip("Granny only notices things that MOVE...\n...or things that look OUT OF PLACE.\nGREEN ring = you blend in.  RED ring = she'll come and poke you.\nQ / F  turns you round.")
 			elif ev == "coin" and coins.is_empty():
-				tut = 9; game.tip("The door is open! Get to the glowing EXIT.")
+				tut = 9; game.tip(done)
 		1:
 			if ev == "start":
-				tut = 1; game.tip("New trick: the YARN BALL.\nBecome it to roll FAST and slip UNDER tables.\nOne coin is under the coffee table!")
-			elif ev == "disguised" and player.form == "yarn" and tut == 1:
-				tut = 2; game.tip("Rolling! Get under the coffee table for the coin.\n(You can't stand up while you're under there.)")
-			elif ev == "coin" and tut <= 2 and coins_got >= 1:
-				tut = 3; game.tip("New trick: the ALARM CLOCK on the little side table (left wall).\nBecome it, then press  E  to leave a RINGING clock.\nGranny will go and switch it off. Sneak past her!")
-			elif ev == "decoy" and tut == 3:
-				tut = 4; game.tip("RIIING! Now's your chance. Grab the coins while she's busy.")
+				tut = 1; game.tip("New trick: SHOES (by the door mat).\nWalk as shoes and you leave MUDDY FOOTPRINTS.\nIf Granny spots them she must follow them to the very END!")
 			elif ev == "coin" and coins.is_empty():
-				tut = 9; game.tip("The door is open! Get to the glowing EXIT.")
+				tut = 9; game.tip(done + "\nGranny can't follow you into the elevator.")
 		2:
 			if ev == "start":
-				tut = 1; game.tip("The Dining Room. 4 coins (one is under the big table), and Granny is quicker now.\nUse every trick: chairs, the yarn ball, the alarm clock.\nTip: the bookshelves block her view. Duck behind them!")
+				tut = 1; game.tip("Careful! Tables have GLASSES on top.\nBump a table and they SMASH... and Granny comes running.\nHiding under one as the yarn ball? Keep it STEADY.")
 			elif ev == "coin" and coins.is_empty():
-				tut = 9; game.tip("The door is open! Get to the glowing EXIT.")
+				tut = 9; game.tip(done)
 		3:
 			if ev == "start":
-				tut = 1; game.tip("Granny's RUBY sits on her bedside table.\nSteal it and escape! She's extra grumpy in here.")
+				tut = 1; game.tip("The YARN BALL rolls FAST and slips UNDER tables.\nOne coin is under the coffee table!\nBecome the ALARM CLOCK or a TV and press  E  to leave a noisy decoy.")
+			elif ev == "decoy":
+				tut = 4; game.tip("Now's your chance. Grab the coins while she's busy!")
+			elif ev == "coin" and coins.is_empty():
+				tut = 9; game.tip(done)
+		4:
+			if ev == "start":
+				tut = 1; game.tip("The Dining Room. 4 coins, one under the big table.\nTip: become a LAMP and press  E  for LIGHTS OUT. She can barely see in the dark!")
+			elif ev == "coin" and coins.is_empty():
+				tut = 9; game.tip("The elevator goes UPSTAIRS. Get in and press  E.")
+		5:
+			if ev == "start":
+				tut = 1; game.tip("Upstairs lives MITTENS the cat.\nCats sniff out disguises up close, and MEOW for Granny.\nKeep your distance!")
+			elif ev == "coin" and coins.is_empty():
+				tut = 9; game.tip(done)
+		6:
+			if ev == "start":
+				tut = 1; game.tip("Become the WASHING MACHINE and press  E  for a rumbling decoy.\nOr find the CAT costume: Granny ignores cats...\n...but Mittens will HISS at an impostor!")
+			elif ev == "coin" and coins.is_empty():
+				tut = 9; game.tip(done)
+		7:
+			if ev == "start":
+				tut = 1; game.tip("Grandpa's SPEAKERS! Become one and press  E\nto play a LULLABY. Granny and Mittens fall asleep.\nOnly works ONCE, so pick your moment!")
+			elif ev == "coin" and coins.is_empty():
+				tut = 9; game.tip(done)
+		8:
+			if ev == "start":
+				tut = 1; game.tip("Granny's RUBY sits on her bedside table.\nSteal it! She's extra grumpy in here.")
 			elif ev == "ruby":
-				tut = 9; game.tip("You've got the Ruby! RUN for the EXIT!")
+				tut = 9; game.tip("You've got the Ruby! RUN for the elevator!")
+		9:
+			if ev == "start":
+				tut = 1; game.tip("LAST STRETCH! Grab the coins and get out\nthrough the GARDEN GATE with the Ruby!")
+			elif ev == "coin" and coins.is_empty():
+				tut = 9; game.tip("The gate is open! GO GO GO!")
 
 func _tutorial_tick() -> void:
-	if index == 0 and tut == 3 and (_tut_t > 7.0 or (player.form == "" and _tut_t > 1.0)):
+	if index == 0 and tut == 3 and (_tut_t > 8.0 or (player.form == "" and _tut_t > 1.0)):
 		tut = 4
 		game.tip("SPACE turns you back into the thief.\nGrab the other 2 coins. If her torch spots you she'll CHASE you:\nrun, get out of her sight, and hide as something that fits!")

@@ -8,7 +8,7 @@ var muted := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	for n in ["poof", "unpoof", "bonk", "coin", "ruby", "step", "ring", "caught", "huh", "door", "tick"]:
+	for n in ["poof", "unpoof", "bonk", "coin", "ruby", "step", "ring", "caught", "huh", "door", "tick", "ding", "tv", "spin", "lullaby", "hiss", "meow", "smash", "click", "snore", "wobble", "whoosh", "sparkle"]:
 		_streams[n] = load("res://sounds/%s.wav" % n)
 	for i in 12:
 		var p := AudioStreamPlayer.new()

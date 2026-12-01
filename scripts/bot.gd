@@ -62,76 +62,63 @@ func nearest(kind: String) -> Prop:
 			if d < bd: bd = d; best = n
 	return best
 
+func calm() -> void:
+	room().granny.disabled = true
+	if room().kitty: room().kitty.process_mode = Node.PROCESS_MODE_DISABLED
+
+func roll_under(target: Vector3, appr: Vector3, out: Vector3) -> void:
+	var y := nearest("yarn")
+	if y == null:
+		say("  no yarn ball in this room!"); return
+	await walk_to(y.global_position + Vector3(0.5, 0, 0.5), 0.6)
+	room().player.become(y)
+	await walk_to(appr, 0.3)
+	var okt := await walk_to(target, 0.25, 6.0, true)
+	say("  rolled to %s ok=%s at %s form=%s" % [target, okt, room().player.global_position.snapped(Vector3.ONE * 0.1), room().player.form])
+	await get_tree().create_timer(0.2).timeout
+	await walk_to(out, 0.3, 6.0, true)
+	room().player.unbecome()
+
 func route_all() -> void:
-	game.start_game(0)
-	# ---- kitchen, granny asleep for the route test
-	await wait_room(0)
-	room().granny.disabled = true
-	for c in [Vector3(3.0, 0, 5.8), Vector3(9.6, 0, 1.7), Vector3(8.6, 0, 6.9)]:
-		var ok := await walk_to(c)
-		await get_tree().create_timer(0.2).timeout
-		say("  coin at %s reached=%s got=%d" % [c, ok, room().coins_got])
-	say("kitchen coins %d/%d exit_open=%s" % [room().coins_got, room().coins_total, room().exit_open])
-	var chair := nearest("chair")
-	await walk_to(chair.global_position + Vector3(0.0, 0, 0.9), 0.4)
-	room().player.become(chair)
-	await get_tree().create_timer(0.3).timeout
-	say("became %s fits=%s" % [room().player.form, room().player.fits])
-	room().player.unbecome()
-	await walk_to(Vector3(room().W - 0.2, 0, room().data.exit_z), 0.3)
-	# ---- living room
-	await wait_room(1)
-	room().granny.disabled = true
-	var yarn := nearest("yarn")
-	await walk_to(yarn.global_position + Vector3(0.5, 0, 0.5), 0.5)
-	room().player.become(yarn)
-	say("became %s mask=%d" % [room().player.form, room().player.collision_mask])
-	await walk_to(Vector3(4.7, 0, 3.4), 0.3)
-	await walk_to(Vector3(6.0, 0, 3.4), 0.25, 6.0, true)
-	say("under table: coins %d, can stand up? %s" % [room().coins_got, not room().player._blocked_above()])
-	await walk_to(Vector3(6.0, 0, 2.2), 0.3, 6.0, true)
-	room().player.unbecome()
-	say("stood up: form='%s'" % room().player.form)
-	var clock := nearest("clock")
-	await walk_to(clock.global_position + Vector3(1.0, 0, 0), 0.5)
-	room().player.become(clock)
-	room()._drop_decoy()
-	say("decoy dropped, decoys=%d granny state=%s" % [room().decoys.size(), room().granny.state])
-	for c in [Vector3(11.2, 0, 3.0), Vector3(1.5, 0, 2.0)]:
-		await walk_to(c)
-	say("living coins %d/%d exit_open=%s" % [room().coins_got, room().coins_total, room().exit_open])
-	await walk_to(Vector3(room().W - 0.2, 0, room().data.exit_z), 0.3)
-	# ---- dining room
-	await wait_room(2)
-	room().granny.disabled = true
-	for c in [Vector3(1.2, 0, 2.0), Vector3(12.1, 0, 1.7), Vector3(8.6, 0, 8.0)]:
-		var ok2 := await walk_to(c)
-		say("  dining coin %s reached=%s got=%d" % [c, ok2, room().coins_got])
-	var y2 := nearest("yarn")
-	await walk_to(y2.global_position + Vector3(0.5, 0, 0.5), 0.5)
-	room().player.become(y2)
-	await walk_to(Vector3(6.05, 0, 2.3), 0.3)
-	await walk_to(Vector3(6.05, 0, 4.0), 0.25, 6.0, true)
-	await walk_to(Vector3(6.05, 0, 5.8), 0.3, 6.0, true)
-	room().player.unbecome()
-	say("dining coins %d/%d exit_open=%s" % [room().coins_got, room().coins_total, room().exit_open])
-	await walk_to(Vector3(room().W - 0.2, 0, room().data.exit_z), 0.3)
-	# ---- bedroom
-	await wait_room(3)
-	room().granny.disabled = true
-	await walk_to(Vector3(6.85, 0, 0.95), 0.3)
-	say("ruby=%s exit_open=%s" % [room().has_ruby, room().exit_open])
-	await walk_to(Vector3(room().W - 0.2, 0, room().data.exit_z), 0.3)
-	await get_tree().create_timer(1.5).timeout
-	say("final state=%s catches=%d" % [game.state, game.catches])
+	game.start_game(int(game._test.get("from", "0")))
+	for i in range(int(game._test.get("from", "0")), Levels.ROOMS.size()):
+		await wait_room(i)
+		calm()
+		var d: Dictionary = room().data
+		var bu: Array = d.get("bot_under", [-9])
+		for ci in d.coins.size():
+			var c: Vector3 = d.coins[ci]
+			if bu[0] == ci:
+				await roll_under(c, bu[1], bu[2])
+			else:
+				await walk_to(c)
+			await get_tree().create_timer(0.15).timeout
+		if d.has("ruby"):
+			await walk_to(Vector3(d.ruby.x, 0, d.ruby.z + 0.6), 0.3)
+		# the secret dentures
+		var dn: Vector3 = d.denture
+		dn.y = 0
+		var ok := await walk_to(dn, 0.35, 10.0)
+		if not room().denture_got and bu[0] == -1:
+			await roll_under(dn, bu[1], bu[2])
+		var smashed := 0
+		for g in room().glasses: if g.fallen: smashed += 1
+		say("ROOM %d %s: coins %d/%d ruby=%s denture=%s exit_open=%s glasses_fallen=%d" % [i + 1, d.name, room().coins_got, room().coins_total, room().has_ruby, room().denture_got, room().exit_open, smashed])
+		await walk_to(Vector3(room().W - 0.7, 0, d.exit_z), 0.3)
+		await walk_to(Vector3(room().W + 0.7, 0, d.exit_z), 0.25, 5.0, true)
+		say("   in_lift=%s" % room().in_lift)
+		room()._ride()
+	await get_tree().create_timer(2.5).timeout
+	say("final state=%s stars=%d catches=%d" % [game.state, game.total_stars(), game.catches])
+	say(game.end_text.text)
 
 func setup_case(kind: String, ppos: Vector3, gpos: Vector3) -> void:
 	if room() == null or room().frozen:
 		await get_tree().create_timer(3.0).timeout
-	await wait_room(0)
-	game.load_room(0)
+	await wait_room(2)
+	game.load_room(2)
 	await get_tree().create_timer(0.5).timeout
-	await wait_room(0)
+	await wait_room(2)
 	var r := room()
 	r.granny.active = true; r.granny.visible = true; r.granny.grace = 1.0
 	r.player.global_position = ppos
@@ -153,8 +140,8 @@ func watch(secs: float, keys: Array = []) -> float:
 	return t
 
 func catch_test() -> void:
-	game.start_game(0)
-	await wait_room(0)
+	game.start_game(2)
+	await wait_room(2)
 	await setup_case("", Vector3(4.0, 0, 6.0), Vector3(8.5, 0, 6.0))
 	var t := await watch(10.0)
 	say("A thief in the open, granny 4.5m away looking: caught=%s at %.1fs (expect caught fast)" % [room().frozen, t])
@@ -209,39 +196,35 @@ func snap(n: String) -> void:
 
 func shots() -> void:
 	game.start_game(0)
-	await wait_room(0)
-	await get_tree().create_timer(2.0).timeout
-	await walk_to(Vector3(3.0, 0, 5.8))
-	await get_tree().create_timer(2.5).timeout
+	for i in [0, 1, 2, 5, 6, 7, 9]:
+		if i != 0: game.load_room(i)
+		await wait_room(i)
+		room().granny.grace = 999
+		if room().granny.active == false:
+			room().granny.active = true; room().granny.visible = true
+		await get_tree().create_timer(2.5).timeout
+		await snap("r%d" % (i + 1))
+		if i == 1:
+			room().player.become(nearest("shoes"))
+			await walk_to(Vector3(5.0, 0, 5.0), 0.4, 4.0, true)
+			await walk_to(Vector3(7.0, 0, 3.0), 0.4, 4.0, true)
+			await snap("r2_prints")
+			room().player.unbecome()
+		if i == 2:
+			await roll_under(Vector3(6.5, 0, 4.3), Vector3(4.9, 0, 4.3), Vector3(6.5, 0, 4.3))
+			room().player.become(nearest("yarn")) if room().player.form == "" else null
+			await get_tree().create_timer(1.0).timeout
+			await snap("r3_table")
+		if i == 6:
+			await walk_to(Vector3(7.0, 0, 1.4), 0.4)
+			room().player.become(nearest("cat"))
+			await get_tree().create_timer(1.0).timeout
+			await snap("r7_catform")
+	game.load_room(4)
+	await wait_room(4)
 	room().granny.grace = 999
-	await walk_to(Vector3(5.6, 0, 3.6), 0.3)
-	room().player.become(nearest("chair"))
-	await get_tree().create_timer(2.0).timeout
-	await snap("s1_chair")
-	room().player.unbecome()
-	game.load_room(1)
-	await wait_room(1)
-	room().granny.grace = 999
-	await get_tree().create_timer(2.0).timeout
-	await walk_to(Vector3(3.6, 0, 5.2), 0.4)
-	room().player.become(nearest("yarn"))
-	await get_tree().create_timer(1.5).timeout
-	await snap("s2_yarn")
-	Input.action_press("right")
-	await get_tree().create_timer(0.45).timeout
-	await snap("s2b_roll1")
-	await get_tree().create_timer(0.3).timeout
-	await snap("s2b_roll2")
-	_release()
-	game.load_room(2)
-	await wait_room(2)
-	room().granny.grace = 999
-	await get_tree().create_timer(4.0).timeout
-	await snap("s3_dining")
-	await walk_to(Vector3(9.0, 0, 3.0), 0.4)
+	await walk_to(Vector3(5.6, 0, 1.0), 0.4)
+	room().player.become(nearest("lamp"))
+	room()._use_power()
 	await get_tree().create_timer(1.0).timeout
-	await snap("s3b_dining_mid")
-	game.load_room(3)
-	await wait_room(3)
-	await get_tree().create_timer(5.0).timeout
-	await snap("s4_bed")
+	await snap("r5_dark")

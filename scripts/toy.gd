@@ -157,3 +157,83 @@ static func make_ruby() -> Node3D:
 static func boxm(size: Vector3) -> BoxMesh:
 	var b := BoxMesh.new(); b.size = size
 	return b
+
+## A pair of sneakers (the footprint power). ~0.15 tall.
+static func make_shoes() -> Node3D:
+	var root := Node3D.new()
+	for sx in [-0.09, 0.09]:
+		var s := Node3D.new(); s.position = Vector3(sx, 0, 0); s.rotation_degrees.y = sx * 60; root.add_child(s)
+		part(s, boxm(Vector3(0.12, 0.04, 0.3)), Color("f4f1ea"), Vector3(0, 0.02, 0))
+		part(s, capsule(0.06, 0.28), Color("d9534f"), Vector3(0, 0.08, 0.01), Vector3(90, 0, 0), Vector3(1, 1, 0.8))
+		part(s, capsule(0.045, 0.12), Color("d9534f"), Vector3(0, 0.12, 0.08), Vector3(0, 0, 0))
+		part(s, boxm(Vector3(0.1, 0.01, 0.1)), Color("ffffff"), Vector3(0, 0.125, -0.03))
+	return root
+
+## A cat. Used for Granny's real cat and for the cat costume.
+static func make_cat(c := Color("e8964a")) -> Dictionary:
+	var root := Node3D.new()
+	var body := Node3D.new(); root.add_child(body)
+	part(body, capsule(0.12, 0.46), c, Vector3(0, 0.17, 0), Vector3(90, 0, 0))
+	part(body, capsule(0.1, 0.2), Color("fff3e0"), Vector3(0, 0.13, -0.12), Vector3(90, 0, 0), Vector3(0.9, 1, 0.8))
+	var head := Node3D.new(); head.position = Vector3(0, 0.3, -0.24); body.add_child(head)
+	part(head, sphere(0.11), c, Vector3.ZERO)
+	for ex in [-0.06, 0.06]:
+		part(head, cyl(0.0, 0.045, 0.08), c, Vector3(ex, 0.1, 0), Vector3(0, 0, -ex * 200))
+		part(head, sphere(0.022), Color("2a2a2a"), Vector3(ex * 0.8, 0.02, -0.095), Vector3.ZERO, Vector3.ONE, 0.2)
+	part(head, sphere(0.015), Color("e88a9a"), Vector3(0, -0.02, -0.11))
+	var tail := Node3D.new(); tail.position = Vector3(0, 0.22, 0.22); body.add_child(tail)
+	part(tail, capsule(0.03, 0.3), c, Vector3(0, 0.12, 0.04), Vector3(-25, 0, 0))
+	var feet := []
+	for p in [Vector3(-0.07, 0.04, -0.13), Vector3(0.07, 0.04, -0.13), Vector3(-0.07, 0.04, 0.13), Vector3(0.07, 0.04, 0.13)]:
+		feet.append(part(body, capsule(0.035, 0.1), c, p))
+	return {"root": root, "body": body, "head": head, "tail": tail, "feet": feet}
+
+## Garden bush (round, leafy).
+static func make_bush() -> Node3D:
+	var root := Node3D.new()
+	var g := Color("3f7a3a")
+	for p in [Vector3(0, 0.32, 0), Vector3(0.22, 0.24, 0.05), Vector3(-0.2, 0.25, -0.04), Vector3(0.02, 0.24, 0.2), Vector3(0, 0.5, -0.05)]:
+		part(root, sphere(0.26), g.lightened(randf_range(-0.05, 0.12)), p, Vector3.ZERO, Vector3.ONE, 0.9)
+	return root
+
+## Garden gnome with a red hat.
+static func make_gnome() -> Node3D:
+	var root := Node3D.new()
+	part(root, cyl(0.1, 0.13, 0.26), Color("3f6fb5"), Vector3(0, 0.13, 0))
+	part(root, sphere(0.09), Color("f2c29b"), Vector3(0, 0.33, 0))
+	part(root, cyl(0.07, 0.1, 0.14), Color("f4f1ea"), Vector3(0, 0.27, -0.05), Vector3(-20, 0, 0))
+	part(root, cyl(0.0, 0.1, 0.26), Color("d9534f"), Vector3(0, 0.5, 0), Vector3(-10, 0, 0))
+	return root
+
+## Golden false teeth: the secret in every room.
+static func make_denture() -> Node3D:
+	var root := Node3D.new()
+	var gum := Color("e8768a"); var gold := Color("ffcc33")
+	part(root, torus(0.07, 0.11), gum, Vector3(0, 0.05, 0), Vector3.ZERO, Vector3(1, 1.6, 0.8), 0.4)
+	for i in 7:
+		var a := deg_to_rad(-70 + i * 23.3)
+		var tooth := part(root, boxm(Vector3(0.035, 0.05, 0.03)), gold, Vector3(sin(a) * 0.09, 0.09, -cos(a) * 0.07), Vector3(0, -rad_to_deg(a), 0))
+		tooth.material_override = mat(gold, 0.2, 1.2)
+	return root
+
+## Wine glass / vase that sits on tables and can fall off.
+static func make_glass(tall := false) -> Node3D:
+	var root := Node3D.new()
+	var gm := StandardMaterial3D.new(); gm.albedo_color = Color(0.75, 0.9, 1.0, 0.45)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; gm.roughness = 0.05
+	if tall:
+		var v := part(root, cyl(0.06, 0.08, 0.28), Color.WHITE, Vector3(0, 0.14, 0)); v.material_override = mat(Color("6aa0d8"), 0.2)
+		part(root, sphere(0.05), Color("ff8fb0"), Vector3(0, 0.32, 0))
+		part(root, sphere(0.04), Color("ffe06a"), Vector3(0.04, 0.3, 0.02))
+	else:
+		var a := part(root, cyl(0.045, 0.02, 0.09), Color.WHITE, Vector3(0, 0.15, 0)); a.material_override = gm
+		var b := part(root, cyl(0.008, 0.008, 0.1), Color.WHITE, Vector3(0, 0.06, 0)); b.material_override = gm
+		var c := part(root, cyl(0.035, 0.035, 0.01), Color.WHITE, Vector3(0, 0.005, 0)); c.material_override = gm
+	return root
+
+## Granny's flying slipper.
+static func make_slipper() -> Node3D:
+	var root := Node3D.new()
+	part(root, capsule(0.07, 0.3), Color("e88aa8"), Vector3.ZERO, Vector3(90, 0, 0), Vector3(1, 1, 0.5))
+	part(root, sphere(0.06), Color("ffffff"), Vector3(0, 0.04, -0.08))
+	return root

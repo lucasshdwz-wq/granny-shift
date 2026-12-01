@@ -103,6 +103,7 @@ func say(t: String, dur := 2.6) -> void:
 
 func _go_patrol() -> void:
 	state = "patrol"
+	room.escape_ready = true
 	if patrol.size() > 0:
 		agent.target_position = patrol[_pi]
 
@@ -129,6 +130,16 @@ func _physics_process(dt: float) -> void:
 			say("*snort* Wha-? Was I asleep?", 2.2)
 			_go_patrol()
 		velocity = Vector3.ZERO
+		return
+	if state == "dazed":
+		_wait -= dt
+		velocity = Vector3.ZERO
+		parts.body.rotation.x = 0.3 + sin(_t * 8.0) * 0.08
+		mark.visible = true; mark.text = "@#!"; mark.modulate = Color("ffd23f")
+		if _wait <= 0.0:
+			parts.body.rotation.x = 0.0
+			_start_chase()
+		_animate(dt, 0.0)
 		return
 	saw_player = grace <= 0.0 and not room.player_safe() and _can_see_player()
 	# footprints: she must follow them to the end before anything else
@@ -274,7 +285,7 @@ func _update_meter(dt: float) -> void:
 
 ## The cat (or something else) tells her where you are.
 func alert(pos: Vector3, chase: bool) -> void:
-	if not active or state in ["sleep", "lured", "silence", "poke"]: return
+	if not active or state in ["sleep", "lured", "silence", "poke", "dazed"]: return
 	if chase:
 		if state not in ["chase", "search"]:
 			_start_chase()
@@ -286,6 +297,12 @@ func alert(pos: Vector3, chase: bool) -> void:
 		state = "investigate"; _target = pos
 		say("Mittens? What did you find?", 2.0)
 		_set_mark()
+
+## She grabbed you but you wriggled free: she needs a moment.
+func daze(t: float) -> void:
+	state = "dazed"; _wait = t
+	meter = 1.0
+	velocity = Vector3.ZERO
 
 func fall_asleep(t: float) -> void:
 	if state in ["chase", "search", "puff"]: Sfx.chase(false)

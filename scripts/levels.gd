@@ -331,7 +331,7 @@ const ROOMS := [
 ## (a table keeps its chairs, a clock stays on its side table), groups hugging a wall
 ## stay hugging it, and the new space gets furniture sets that fit the room.
 static func grow(d: Dictionary) -> Dictionary:
-	var s: float = d.get("grow", 1.5 if d.has("cat") else 1.3)
+	var s: float = d.get("grow", 1.25 if d.has("cat") else 1.15)
 	var W: float = d.size.x; var D: float = d.size.y
 	var o: Dictionary = d.duplicate(true)
 	o.size = Vector2(W * s, D * s)
@@ -413,7 +413,7 @@ static func grow(d: Dictionary) -> Dictionary:
 		ps.append(nr)
 	o.props = ps
 	_fill(o, W * D * s * s - W * D)
-	_plan(o)
+	_house(o, ROOMS.map(func(r): return r.name).find(d.name))
 	return o
 
 ## Furniture sets that make sense on their own. Row: [model, dx, dz, rot, flags, kind, y]
@@ -496,59 +496,384 @@ static func _fill(o: Dictionary, extra_area: float) -> void:
 		placed.append(Vector3(c.x, c.z, R))
 		want -= 1; si += 1
 
-## ---------------------------------------------------------------- FLOOR PLANS
-## Every floor is a small home: the main room plus 2-4 side rooms behind low walls
-## with doorways. Side room furniture: [model, u, v, rot, flags, kind, y]
-##   u = along the side room (>= 0 from its start, < 0 from its end, >= 50 means centre + (u - 100))
-##   v = distance from the outer wall. Things stay away from the doorway side.
-const PLANS := {
-	"The Garden": ["back", ["shed", "veggie", "patio"]],
-	"The Hallway": ["left", ["storage", "bathroom"]],
-	"The Kitchen": ["back", ["storage", "bathroom", "lounge"]],
-	"The Living Room": ["left", ["office", "bathroom"]],
-	"The Dining Room": ["back", ["kitchen", "storage", "bathroom", "lounge"]],
-	"The Bathroom": ["left", ["bedroom", "laundry"]],
-	"The Laundry Room": ["back", ["bathroom", "storage", "bedroom"]],
-	"Grandpa's Old Study": ["left", ["bedroom", "bathroom", "storage"]],
-	"Granny's Bedroom": ["back", ["bathroom", "office", "lounge"]],
-	"The Great Escape": ["left", ["shed", "veggie"]],
+## ---------------------------------------------------------------- FLOORS
+## Every floor is a row of full-size rooms (main room first, then 3 more), like a real
+## house cut open. Room furniture rows: [model, u, v, rot, flags, kind, y]
+##   u = metres from the room's left wall (room is RW wide), v = metres from the back wall.
+##   K = the key can sit on top of this (tall), U = the key can hide under this (low).
+const RW := 10.5
+const FLOORS := {
+	"The Garden": ["shed", "patio", "veggie", "shed"],
+	"The Hallway": ["bathroom", "living", "bedroom", "office"],
+	"The Kitchen": ["laundry", "dining", "storage", "bathroom"],
+	"The Living Room": ["bathroom", "office", "bedroom", "kitchen"],
+	"The Dining Room": ["bathroom", "kitchen", "living", "office"],
+	"The Bathroom": ["laundry", "bedroom", "office", "kitchen"],
+	"The Laundry Room": ["storage", "bathroom", "kitchen", "living"],
+	"Grandpa's Old Study": ["bathroom", "living", "bedroom", "dining"],
+	"Granny's Bedroom": ["bathroom", "office", "dining", "living"],
+	"The Great Escape": ["shed", "patio", "veggie", "patio"],
 }
-const ZONE_FLOOR := {
-	"bedroom": Color("8a6f9e"), "bathroom": Color("c9d3d6"), "kitchen": Color("d8cdb4"), "office": Color("6b5a44"),
-	"storage": Color("7d776c"), "laundry": Color("b9bdb4"), "lounge": Color("9a5a4a"),
-	"shed": Color("6d5a44"), "veggie": Color("5a4630"), "patio": Color("a7a296"),
+## wallpaper a, wallpaper b, panel, floor a, floor b
+const LOOK := {
+	"bedroom": [Color("7a5e8f"), Color("856a9a"), Color("eadfcf"), Color("8a5f3e"), Color("9b6c47")],
+	"bathroom": [Color("6f9aa6"), Color("7ba6b1"), Color("f2f2ee"), Color("c9cfd2"), Color("dfe3e4")],
+	"kitchen": [Color("9a8f5a"), Color("a69b66"), Color("efe6d0"), Color("b9a684"), Color("c8b693")],
+	"living": [Color("8f5a5a"), Color("9a6565"), Color("eadcc6"), Color("7a4c30"), Color("8f5c3a")],
+	"dining": [Color("5a7a5e"), Color("65856a"), Color("e8dcc6"), Color("6e4a30"), Color("825838")],
+	"office": [Color("4e5f7d"), Color("596a88"), Color("d9cdb6"), Color("5e4330"), Color("6e4f39")],
+	"laundry": [Color("8aa0b0"), Color("95abbb"), Color("eeeeea"), Color("aeb3b5"), Color("bfc4c6")],
+	"storage": [Color("7d7060"), Color("887b6a"), Color("cfc4b0"), Color("6f665a"), Color("7d7366")],
+	"patio": [Color("3d6a3b"), Color("477644"), Color("a39886"), Color("9a958a"), Color("aaa598")],
+	"veggie": [Color("3d6a3b"), Color("477644"), Color("a39886"), Color("5a4630"), Color("67513a")],
+	"shed": [Color("3d6a3b"), Color("477644"), Color("a39886"), Color("6d5a44"), Color("7b6650")],
 }
-const FURNISH := {
-	"bedroom": [["bedDouble", 100, 1.25, 0, "l"], ["cabinetBedDrawerTable", 98.6, 0.3, 0, ""], ["cabinetBedDrawerTable", 101.4, 0.3, 0, ""],
-		["lampRoundTable", 98.6, 0.3, 0, "n", "", 0.52],
-		["lampRoundFloor", 0.45, 1.7, 0, "d", "lamp"], ["lampRoundFloor", -0.45, 1.7, 0, "d", "lamp"], ["rugRectangle", 100, 2.9, 0, "n"],
-		["pillowBlue", -0.6, 3.0, 20, "d", "pillow"], ["pillowBlue", -1.0, 3.2, 70, "d", "pillow"]],
-	"bathroom": [["bathtub", 1.05, 0.62, 0, ""], ["toilet", 100.6, 0.45, 0, "d", "toilet"],
-		["bathroomSink", -0.3, 1.4, -90, ""],
-		["rugRound", 100, 2.4, 0, "n"], ["pottedPlant", 0.45, 2.6, 0, "d", "plant"], ["pottedPlant", -0.45, 2.6, 0, "d", "plant"]],
-	"kitchen": [["kitchenFridge", 0.5, 0.45, 0, ""], ["kitchenCabinet", 1.35, 0.53, 0, ""], ["kitchenStove", 2.21, 0.53, 0, ""],
-		["kitchenSink", 3.07, 0.53, 0, ""], ["kitchenCabinetUpper", 1.35, 0.22, 0, "n", "", 1.6], ["kitchenCabinetUpper", 3.07, 0.22, 0, "n", "", 1.6],
-		["table", -1.3, 2.3, 0, "l"], ["chairCushion", -2.05, 2.3, 90, "d", "chair"], ["chairCushion", -0.55, 2.3, -90, "d", "chair"],
-		["trashcan", -0.4, 1.3, 0, "d", "bin"], ["trashcan", -0.4, 1.8, 0, "d", "bin"]],
-	"office": [["desk", 100, 0.5, 0, "l"], ["books", 100.3, 0.45, 10, "n", "", 0.76], ["laptop", 99.8, 0.45, 0, "n", "", 0.76],
-		["chairDesk", 100, 1.3, 180, "d", "chair"], ["bookcaseOpen", 0.4, 1.5, 90, ""], ["bookcaseOpen", 0.4, 2.4, 90, ""],
-		["lampRoundFloor", -0.45, 0.4, 0, "d", "lamp"], ["lampRoundFloor", 0.45, 0.4, 0, "d", "lamp"], ["pottedPlant", -0.45, 2.6, 0, "d", "plant"]],
-	"storage": [["cardboardBoxClosed", 0.5, 0.5, 0, "d", "box"], ["cardboardBoxClosed", 1.0, 0.6, 15, "d", "box"], ["cardboardBoxClosed", 0.6, 1.05, -10, "d", "box"],
-		["bookcaseOpenLow", 100, 0.35, 0, ""], ["cardboardBoxOpen", -0.6, 0.55, 20, "d", "box"], ["cardboardBoxClosed", -0.5, 1.1, 0, "d", "box"],
-		["coatRackStanding", -0.45, 2.5, 0, "d", "coat"], ["coatRackStanding", 0.45, 2.5, 0, "d", "coat"]],
-	"laundry": [["washer", 0.5, 0.45, 0, "d", "washer"], ["washer", 1.35, 0.45, 0, "d", "washer"], ["dryer", 2.2, 0.45, 0, ""],
-		["trashcan", -0.4, 0.4, 0, "d", "bin"], ["trashcan", -0.9, 0.4, 0, "d", "bin"],
-		["cardboardBoxOpen", -0.5, 2.2, 20, "d", "box"], ["cardboardBoxOpen", -0.45, 2.75, -15, "d", "box"]],
-	"lounge": [["cabinetTelevision", 100, 0.35, 0, ""], ["televisionModern", 100, 0.3, 0, "n", "", 0.62], ["loungeSofa", 100, 2.3, 180, ""],
-		["lampSquareFloor", 98.6, 0.3, 0, "d", "lamp"], ["lampSquareFloor", 101.4, 0.3, 0, "d", "lamp"],
-		["pottedPlant", 0.45, 2.6, 0, "d", "plant"], ["pottedPlant", -0.45, 2.6, 0, "d", "plant"]],
-	"shed": [["cardboardBoxClosed", 0.5, 0.5, 0, "d", "box"], ["cardboardBoxClosed", 1.0, 0.6, 15, "d", "box"], ["cardboardBoxClosed", 0.6, 1.05, -10, "d", "box"],
-		["trashcan", -0.4, 0.4, 0, "d", "bin"], ["trashcan", -0.9, 0.4, 0, "d", "bin"], ["bench", 100, 0.5, 0, ""]],
-	"veggie": [["@bush", 0.6, 0.7, 0, "d", "bush"], ["@bush", 1.5, 0.75, 40, "d", "bush"], ["@bush", -0.6, 0.7, 20, "d", "bush"], ["@bush", -1.5, 0.75, 60, "d", "bush"],
-		["@gnome", 100, 1.6, 0, "d", "gnome"], ["@gnome", 100.6, 2.0, -30, "d", "gnome"]],
-	"patio": [["bench", 100, 0.55, 0, ""], ["pottedPlant", 98.8, 0.5, 0, "d", "plant"], ["pottedPlant", 101.2, 0.5, 0, "d", "plant"],
-		["lampRoundFloor", 0.45, 0.45, 0, "d", "lamp"], ["lampRoundFloor", -0.45, 0.45, 0, "d", "lamp"], ["rugSquare", 100, 1.9, 0, "n"]],
+const ROOM_NAME := {"living": "LIVING ROOM", "veggie": "VEGGIE PATCH", "dining": "DINING ROOM"}
+const ROOMS_T := {
+	"bedroom": [["bedDouble", 5.25, 1.2, 0, "lU"], ["cabinetBedDrawerTable", 3.95, 0.3, 0, ""], ["cabinetBedDrawerTable", 6.55, 0.3, 0, ""],
+		["lampRoundTable", 3.95, 0.3, 0, "n", "", 0.53], ["lampRoundTable", 6.55, 0.3, 0, "n", "", 0.53], ["rugRectangle", 5.25, 3.4, 0, "n"],
+		["bookcaseClosedWide", 1.2, 0.3, 0, "K"], ["bookcaseClosedDoors", 8.9, 0.3, 0, "K"], ["cabinetBed", 9.9, 0.3, 0, ""], ["radio", 9.9, 0.3, 0, "n", "", 0.47],
+		["lampRoundFloor", 2.4, 0.3, 0, "d", "lamp"], ["lampRoundFloor", 7.9, 0.3, 0, "d", "lamp"],
+		["loungeChair", 1.0, 2.6, 90, "d", "armchair"], ["pillowBlue", 9.3, 2.4, 20, "d", "pillow"], ["pillowBlue", 9.7, 2.8, 70, "d", "pillow"],
+		["pillowBlue", 9.2, 3.2, -30, "d", "pillow"], ["@shoes", 3.9, 3.9, 10, "d", "shoes"], ["@shoes", 6.5, 3.9, -15, "d", "shoes"],
+		["pottedPlant", 0.5, 4.3, 0, "d", "plant"], ["pottedPlant", 10.0, 4.3, 0, "d", "plant"], ["@yarn", 2.0, 3.5, 0, "d", "yarn"], ["@yarn2", 2.4, 3.8, 0, "d", "yarn"]],
+	"bathroom": [["bathtub", 1.4, 0.6, 0, ""], ["showerRound", 9.8, 0.62, 0, "K"], ["toilet", 4.0, 0.5, 0, "d", "toilet"],
+		["bathroomSink", 5.4, 0.32, 0, ""], ["bathroomMirror", 5.4, 0.16, 0, "n", "", 1.25], ["bathroomSink", 6.3, 0.32, 0, ""], ["bathroomMirror", 6.3, 0.16, 0, "n", "", 1.25],
+		["bathroomCabinetDrawer", 7.8, 0.35, 0, ""], ["trashcan", 4.7, 0.3, 0, "d", "bin"], ["trashcan", 8.6, 0.3, 0, "d", "bin"],
+		["rugRound", 5.25, 2.6, 0, "n"], ["coatRackStanding", 2.0, 2.1, 0, "d", "coat"], ["coatRackStanding", 2.9, 2.2, 0, "d", "coat"],
+		["washer", 9.8, 2.4, -90, "d", "washer"], ["pottedPlant", 0.5, 2.6, 0, "d", "plant"], ["pottedPlant", 0.5, 4.3, 0, "d", "plant"], ["pottedPlant", 10.0, 4.3, 0, "d", "plant"],
+		["pillowBlue", 7.4, 2.9, 0, "d", "pillow"], ["pillowBlue", 7.8, 3.2, 40, "d", "pillow"]],
+	"kitchen": [["kitchenFridgeLarge", 0.7, 0.45, 0, "K"], ["kitchenCabinet", 1.7, 0.47, 0, ""], ["kitchenStove", 2.56, 0.47, 0, ""], ["kitchenSink", 3.42, 0.47, 0, ""],
+		["kitchenCabinetDrawer", 4.28, 0.47, 0, ""], ["kitchenCabinet", 5.14, 0.47, 0, ""],
+		["kitchenCabinetUpper", 1.7, 0.2, 0, "n", "", 1.6], ["hoodModern", 2.56, 0.28, 0, "n", "", 1.5], ["kitchenCabinetUpper", 3.42, 0.2, 0, "n", "", 1.6],
+		["kitchenCabinetUpperDouble", 4.28, 0.2, 0, "n", "", 1.6], ["kitchenCabinetUpper", 5.14, 0.2, 0, "n", "", 1.6],
+		["kitchenMicrowave", 1.7, 0.4, 0, "n", "", 0.9], ["toaster", 4.28, 0.4, 0, "n", "", 0.9], ["kitchenCoffeeMachine", 5.14, 0.45, 0, "n", "", 0.9],
+		["trashcan", 5.95, 0.35, 0, "d", "bin"], ["trashcan", 6.45, 0.35, 0, "d", "bin"],
+		["rugRounded", 3.3, 3.2, 0, "n"], ["table", 3.3, 3.2, 0, "lU"],
+		["chairCushion", 2.9, 2.55, 0, "d", "chair"], ["chairCushion", 3.7, 2.55, 0, "d", "chair"], ["chairCushion", 2.9, 3.85, 180, "d", "chair"], ["chairCushion", 3.7, 3.85, 180, "d", "chair"],
+		["kitchenBar", 7.6, 1.8, 0, ""], ["kitchenBar", 8.46, 1.8, 0, ""], ["stoolBar", 7.6, 2.4, 180, "d", "stool"], ["stoolBar", 8.46, 2.4, 180, "d", "stool"],
+		["lampRoundFloor", 10.0, 0.3, 0, "d", "lamp"], ["lampRoundFloor", 7.0, 0.3, 0, "d", "lamp"],
+		["cardboardBoxClosed", 9.9, 2.6, 0, "d", "box"], ["cardboardBoxClosed", 9.7, 3.1, 20, "d", "box"],
+		["pottedPlant", 0.5, 4.3, 0, "d", "plant"], ["pottedPlant", 10.0, 4.3, 0, "d", "plant"], ["@yarn3", 5.6, 3.8, 0, "d", "yarn"]],
+	"living": [["cabinetTelevision", 5.25, 0.3, 0, ""], ["televisionModern", 5.25, 0.25, 0, "n", "", 0.62],
+		["speaker", 4.1, 0.25, 0, "d", "speaker"], ["speaker", 6.4, 0.25, 0, "d", "speaker"],
+		["rugRectangle", 5.25, 2.6, 0, "n"], ["tableCoffee", 5.25, 2.3, 0, "lU"], ["loungeSofa", 5.25, 3.6, 180, ""],
+		["loungeChair", 3.5, 2.3, 90, "d", "armchair"], ["loungeChair", 7.0, 2.3, -90, "d", "armchair"],
+		["bookcaseClosedWide", 1.2, 0.3, 0, "K"], ["bookcaseOpen", 9.6, 0.3, 0, "K"], ["bookcaseOpen", 8.75, 0.3, 0, ""],
+		["lampSquareFloor", 2.4, 0.3, 0, "d", "lamp"], ["lampSquareFloor", 7.9, 0.3, 0, "d", "lamp"],
+		["@yarn", 1.0, 3.6, 0, "d", "yarn"], ["@yarn3", 1.4, 3.9, 0, "d", "yarn"],
+		["pillowBlue", 9.2, 3.0, 20, "d", "pillow"], ["pillowBlue", 9.6, 3.4, 70, "d", "pillow"],
+		["pottedPlant", 0.5, 4.4, 0, "d", "plant"], ["pottedPlant", 10.0, 4.4, 0, "d", "plant"]],
+	"dining": [["rugRectangle", 5.25, 2.6, 0, "n"], ["tableCloth", 5.25, 2.6, 0, "lU"],
+		["chairCushion", 4.75, 1.95, 0, "d", "chair"], ["chairCushion", 5.75, 1.95, 0, "d", "chair"], ["chairCushion", 4.75, 3.25, 180, "d", "chair"],
+		["chairCushion", 5.75, 3.25, 180, "d", "chair"], ["chairCushion", 4.05, 2.6, 90, "d", "chair"], ["chairCushion", 6.45, 2.6, -90, "d", "chair"],
+		["sideTableDrawers", 5.25, 0.25, 0, ""], ["@clock", 4.9, 0.25, 0, "dn", "clock", 0.77], ["lampSquareTable", 5.65, 0.25, 0, "n", "", 0.77],
+		["bookcaseClosedDoors", 1.0, 0.3, 0, "K"], ["bookcaseClosedDoors", 1.85, 0.3, 0, ""], ["bookcaseClosedDoors", 9.5, 0.3, 0, "K"], ["bookcaseClosedDoors", 8.65, 0.3, 0, ""],
+		["lampRoundFloor", 3.0, 0.3, 0, "d", "lamp"], ["lampRoundFloor", 7.5, 0.3, 0, "d", "lamp"],
+		["pottedPlant", 0.5, 4.3, 0, "d", "plant"], ["pottedPlant", 10.0, 4.3, 0, "d", "plant"], ["pottedPlant", 0.5, 2.0, 0, "d", "plant"],
+		["@shoes", 8.6, 3.6, 30, "d", "shoes"], ["@shoes", 9.1, 3.9, -10, "d", "shoes"]],
+	"office": [["rugSquare", 5.25, 2.4, 0, "n"], ["desk", 5.25, 0.45, 0, "lU"], ["laptop", 5.0, 0.4, 0, "n", "", 0.77], ["lampSquareTable", 5.75, 0.35, 0, "n", "", 0.77],
+		["chairDesk", 5.25, 1.3, 180, "d", "chair"], ["bookcaseOpen", 0.3, 1.3, 90, ""], ["bookcaseOpen", 0.3, 2.15, 90, ""],
+		["bookcaseClosedWide", 2.5, 0.3, 0, "K"], ["bookcaseClosed", 8.0, 0.3, 0, "K"], ["bookcaseClosed", 8.85, 0.3, 0, ""],
+		["lampRoundFloor", 3.6, 0.3, 0, "d", "lamp"], ["lampRoundFloor", 6.8, 0.3, 0, "d", "lamp"],
+		["loungeChair", 9.4, 2.6, -90, "d", "armchair"], ["loungeChair", 7.2, 3.4, 200, "d", "armchair"],
+		["cardboardBoxClosed", 1.0, 3.6, 0, "d", "box"], ["cardboardBoxClosed", 1.5, 3.8, 15, "d", "box"], ["cardboardBoxOpen", 1.2, 4.25, -10, "d", "box"],
+		["@clock", 3.3, 3.0, 0, "d", "clock"], ["pottedPlant", 10.0, 4.3, 0, "d", "plant"], ["pottedPlant", 10.0, 0.4, 0, "d", "plant"]],
+	"laundry": [["washer", 0.6, 0.45, 0, "d", "washer"], ["washer", 1.45, 0.45, 0, "d", "washer"], ["dryer", 2.3, 0.45, 0, ""], ["washerDryerStacked", 3.15, 0.45, 0, "K"],
+		["table", 7.0, 0.55, 0, "lU"], ["cardboardBoxOpen", 6.7, 0.5, 0, "n", "", 0.66],
+		["trashcan", 4.1, 0.35, 0, "d", "bin"], ["trashcan", 4.6, 0.35, 0, "d", "bin"],
+		["coatRackStanding", 9.6, 0.5, 0, "d", "coat"], ["coatRackStanding", 9.6, 1.4, 0, "d", "coat"], ["lampSquareFloor", 8.6, 0.3, 0, "d", "lamp"],
+		["rugRectangle", 5.0, 3.0, 0, "n"], ["cardboardBoxOpen", 1.0, 2.8, 20, "d", "box"], ["cardboardBoxOpen", 1.5, 3.1, -15, "d", "box"], ["cardboardBoxClosed", 1.1, 3.5, 0, "d", "box"],
+		["@shoes", 5.0, 3.0, 0, "d", "shoes"], ["@shoes", 5.6, 3.3, 30, "d", "shoes"], ["pillowBlue", 8.0, 2.6, 0, "d", "pillow"], ["pillowBlue", 8.4, 2.9, 50, "d", "pillow"],
+		["pottedPlant", 10.0, 4.3, 0, "d", "plant"]],
+	"storage": [["bookcaseOpen", 0.6, 0.3, 0, "K"], ["bookcaseOpen", 1.45, 0.3, 0, ""], ["bookcaseOpenLow", 2.3, 0.3, 0, ""], ["bookcaseClosed", 9.6, 0.3, 0, "K"],
+		["cardboardBoxClosed", 4.0, 0.5, 0, "d", "box"], ["cardboardBoxClosed", 4.5, 0.6, 15, "d", "box"], ["cardboardBoxClosed", 4.1, 1.0, -10, "d", "box"],
+		["cardboardBoxClosed", 7.0, 2.8, 0, "d", "box"], ["cardboardBoxClosed", 7.5, 2.9, 20, "d", "box"], ["cardboardBoxOpen", 7.2, 3.35, -10, "d", "box"],
+		["cardboardBoxClosed", 1.0, 3.5, 0, "d", "box"], ["cardboardBoxClosed", 1.5, 3.6, 10, "d", "box"],
+		["table", 4.6, 2.8, 0, "lU"], ["coatRackStanding", 8.6, 0.5, 0, "d", "coat"], ["coatRackStanding", 7.9, 0.5, 0, "d", "coat"],
+		["@yarn2", 3.0, 4.0, 0, "d", "yarn"], ["trashcan", 10.0, 2.0, 0, "d", "bin"], ["trashcan", 10.0, 2.5, 0, "d", "bin"], ["lampRoundFloor", 3.2, 0.3, 0, "d", "lamp"],
+		["@shoes", 5.8, 4.2, 0, "d", "shoes"]],
+	"patio": [["tableRound", 5.25, 2.6, 0, "lU"], ["chair", 4.2, 2.6, 90, "d", "chair"], ["chair", 6.3, 2.6, -90, "d", "chair"],
+		["chair", 5.25, 1.55, 0, "d", "chair"], ["chair", 5.25, 3.65, 180, "d", "chair"],
+		["lampRoundFloor", 0.5, 0.4, 0, "d", "lamp"], ["lampRoundFloor", 10.0, 0.4, 0, "d", "lamp"], ["lampRoundFloor", 3.0, 0.4, 0, "d", "lamp"],
+		["pottedPlant", 1.3, 0.45, 0, "d", "plant"], ["pottedPlant", 2.1, 0.45, 0, "d", "plant"], ["pottedPlant", 8.6, 0.45, 0, "d", "plant"], ["pottedPlant", 9.3, 0.45, 0, "d", "plant"],
+		["bench", 6.0, 0.4, 0, ""], ["@gnome", 1.0, 3.8, 0, "d", "gnome"], ["@gnome", 1.5, 4.1, -30, "d", "gnome"],
+		["@bush", 9.6, 3.3, 0, "d", "bush"], ["@bush", 9.9, 4.2, 40, "d", "bush"], ["speaker", 7.2, 0.3, 0, "d", "speaker"]],
+	"veggie": [["@bush", 1.0, 0.7, 0, "d", "bush"], ["@bush", 1.9, 0.75, 40, "d", "bush"], ["@bush", 2.8, 0.7, 70, "d", "bush"],
+		["@bush", 7.6, 0.7, 10, "d", "bush"], ["@bush", 8.5, 0.75, 50, "d", "bush"], ["@bush", 9.4, 0.7, 20, "d", "bush"],
+		["@bush", 1.2, 3.0, 0, "d", "bush"], ["@bush", 2.0, 3.3, 60, "d", "bush"],
+		["@gnome", 4.5, 1.3, 0, "d", "gnome"], ["@gnome", 6.0, 1.2, 20, "d", "gnome"], ["@gnome", 4.8, 3.9, -20, "d", "gnome"],
+		["bench", 5.25, 0.35, 0, ""], ["coatRackStanding", 6.4, 3.4, 0, "d", "coat"],
+		["table", 8.2, 3.4, 0, "lU"], ["pottedPlant", 7.9, 3.4, 0, "n", "", 0.66], ["lampRoundFloor", 9.9, 2.1, 0, "d", "lamp"], ["@shoes", 3.5, 3.7, 0, "d", "shoes"]],
+	"shed": [["bookcaseOpen", 0.6, 0.3, 0, "K"], ["bookcaseOpen", 1.45, 0.3, 0, ""], ["table", 5.25, 0.5, 0, "lU"],
+		["cardboardBoxClosed", 3.2, 0.4, 0, "d", "box"], ["cardboardBoxClosed", 3.6, 0.5, 15, "d", "box"], ["cardboardBoxClosed", 3.3, 0.9, -10, "d", "box"],
+		["trashcan", 7.2, 0.35, 0, "d", "bin"], ["trashcan", 7.7, 0.35, 0, "d", "bin"], ["coatRackStanding", 9.6, 0.5, 0, "d", "coat"],
+		["lampRoundFloor", 8.6, 0.3, 0, "d", "lamp"], ["@yarn3", 4.0, 3.5, 0, "d", "yarn"], ["@gnome", 8.0, 3.4, 0, "d", "gnome"], ["@gnome", 8.4, 3.8, 30, "d", "gnome"],
+		["cardboardBoxClosed", 1.0, 3.4, 0, "d", "box"], ["cardboardBoxOpen", 1.5, 3.6, 20, "d", "box"], ["bench", 5.25, 4.0, 180, ""], ["@shoes", 6.3, 3.0, 0, "d", "shoes"]],
 }
+
+## Extra furniture for the front half of each room (v counts back from the open front edge).
+const FRONT := {
+	"bedroom": [["rugRound", 5.25, -2.3, 0, "n"], ["benchCushion", 5.25, -2.6, 0, ""], ["pottedPlant", 3.0, -2.3, 0, "d", "plant"],
+		["sideTable", 7.6, -2.3, 0, ""], ["lampSquareTable", 7.9, -2.3, 0, "n", "", 0.77], ["@yarn3", 7.3, -2.3, 0, "dn", "yarn", 0.77]],
+	"bathroom": [["pottedPlant", 3.0, -2.3, 0, "d", "plant"], ["trashcan", 7.2, -2.3, 0, "d", "bin"], ["@shoes", 5.0, -2.2, 20, "d", "shoes"],
+		["bathroomCabinetDrawer", 5.9, -2.5, 180, ""]],
+	"kitchen": [["cardboardBoxClosed", 6.2, -2.4, 0, "d", "box"], ["cardboardBoxClosed", 6.6, -2.3, 20, "d", "box"], ["pottedPlant", 2.6, -2.3, 0, "d", "plant"],
+		["trashcan", 4.4, -2.4, 0, "d", "bin"]],
+	"living": [["rugRound", 5.25, -2.4, 0, "n"], ["loungeChair", 3.2, -2.5, 160, "d", "armchair"], ["sideTable", 5.25, -2.4, 0, ""],
+		["lampSquareTable", 5.0, -2.4, 0, "n", "", 0.77], ["loungeChair", 7.3, -2.5, 200, "d", "armchair"], ["pottedPlant", 8.6, -2.3, 0, "d", "plant"]],
+	"dining": [["benchCushion", 5.25, -2.5, 0, ""], ["pottedPlant", 3.0, -2.3, 0, "d", "plant"], ["pottedPlant", 7.5, -2.3, 0, "d", "plant"],
+		["chairCushion", 4.2, -2.4, 30, "d", "chair"]],
+	"office": [["rugRound", 5.25, -2.4, 0, "n"], ["tableCoffee", 5.25, -2.4, 0, "l"], ["books", 5.0, -2.4, 10, "n", "", 0.46],
+		["chair", 3.8, -2.4, 90, "d", "chair"], ["pottedPlant", 7.6, -2.3, 0, "d", "plant"]],
+	"laundry": [["cardboardBoxOpen", 3.0, -2.4, 10, "d", "box"], ["trashcan", 7.0, -2.4, 0, "d", "bin"], ["pottedPlant", 8.0, -2.3, 0, "d", "plant"],
+		["benchCushion", 5.25, -2.5, 0, ""]],
+	"storage": [["cardboardBoxClosed", 3.0, -2.4, 0, "d", "box"], ["cardboardBoxClosed", 3.5, -2.3, 20, "d", "box"], ["bookcaseOpenLow", 6.2, -2.4, 180, ""],
+		["coatRackStanding", 7.6, -2.4, 0, "d", "coat"]],
+	"patio": [["pottedPlant", 3.0, -2.3, 0, "d", "plant"], ["pottedPlant", 7.6, -2.3, 0, "d", "plant"], ["benchCushionLow", 5.25, -2.5, 0, ""],
+		["@gnome", 6.2, -2.2, 0, "d", "gnome"]],
+	"veggie": [["@bush", 3.2, -2.5, 0, "d", "bush"], ["@bush", 4.0, -2.4, 40, "d", "bush"], ["@bush", 7.0, -2.5, 20, "d", "bush"], ["@gnome", 5.5, -2.3, 0, "d", "gnome"]],
+	"shed": [["cardboardBoxClosed", 3.0, -2.4, 0, "d", "box"], ["cardboardBoxClosed", 3.4, -2.2, 25, "d", "box"], ["trashcan", 7.2, -2.4, 0, "d", "bin"],
+		["@gnome", 5.6, -2.3, 0, "d", "gnome"]],
+}
+
+## Every floor is a real house plan: the main room at the back, more rooms beside it and a
+## second row of rooms in front, all joined by doorways. Four different plans.
+static func _house(o: Dictionary, fi: int) -> void:
+	var types: Array = FLOORS.get(o.name, ["living", "bedroom", "bathroom", "office"])
+	var D: float = o.size.y; var W0: float = o.size.x
+	var DF := 8.6
+	var rng := RandomNumberGenerator.new(); rng.seed = hash(o.name) + 7
+	var plan := fi % 4
+	var cols: Array; var mi: int
+	match plan:
+		0: cols = [W0, RW]; mi = 0
+		1: cols = [RW, W0]; mi = 1
+		2: cols = [RW, W0, RW]; mi = 1
+		_: cols = [W0, RW, RW]; mi = 0
+	var Wt := 0.0
+	for c in cols: Wt += c
+	var mx := 0.0
+	for k in mi: mx += cols[k]
+	_shift(o, mx, 0)
+	o.window_x = o.get("window_x", -1.0)
+	var rooms := []   # [x0, z0, x1, z1, type]
+	var ti := 0
+	var x := 0.0
+	for k in cols.size():
+		if k == mi: rooms.append([x, 0.0, x + cols[k], D, "main"])
+		else: rooms.append([x, 0.0, x + cols[k], D, types[ti]]); ti += 1
+		x += cols[k]
+	var fw: Array = [W0, RW] if plan == 0 else [Wt / 2.0, Wt / 2.0]
+	x = 0.0
+	for w in fw:
+		rooms.append([x, D, x + w, D + DF, types[ti % types.size()]]); ti += 1
+		x += w
+	var Dt := D + DF
+	# furnish
+	for rm in rooms:
+		if rm[4] == "main": continue
+		var front: bool = rm[1] > 0.0
+		_place(o, ROOMS_T[rm[4]], rm, front, false)
+		_place(o, FRONT.get(rm[4], []), rm, front, true)
+		o.lights.append([Vector3((rm[0] + rm[2]) / 2.0, 2.3, (rm[1] + rm[3]) / 2.0), Color("ffcf8f"), 1.6, 8.0, false])
+	# big rooms get extra furniture sets that belong there
+	for rm in rooms:
+		if rm[4] == "main": continue
+		_fill_rect(o, rm, FILL.get(rm[4], ["pots"]), rng)
+	# walls between rooms, each shared stretch gets a doorway where nothing stands
+	var walls := []
+	var doors := []
+	for i in rooms.size():
+		for j in range(i + 1, rooms.size()):
+			var A: Array = rooms[i]; var B: Array = rooms[j]
+			if abs(A[2] - B[0]) < 0.01 or abs(B[2] - A[0]) < 0.01:
+				var wx: float = A[2] if abs(A[2] - B[0]) < 0.01 else A[0]
+				var z0: float = max(A[1], B[1]); var z1: float = min(A[3], B[3])
+				if z1 - z0 > 2.0: doors.append([true, wx, z0, z1])
+			elif abs(A[3] - B[1]) < 0.01 or abs(B[3] - A[1]) < 0.01:
+				var wz: float = A[3] if abs(A[3] - B[1]) < 0.01 else A[1]
+				var x0: float = max(A[0], B[0]); var x1: float = min(A[2], B[2])
+				if x1 - x0 > 2.0: doors.append([false, wz, x0, x1])
+	var cuts := {}    # wall key -> list of door centres
+	var door_pts := []
+	for dd in doors:
+		var vert: bool = dd[0]; var c: float = dd[1]
+		var best: float = (dd[2] + dd[3]) / 2.0; var bs := -1e9
+		var t: float = dd[2] + 1.2
+		while t <= dd[3] - 1.2:
+			var p := Vector2(c, t) if vert else Vector2(t, c)
+			var m := 3.0
+			for r in o.props:
+				if String(r[4]).contains("n"): continue
+				m = min(m, Vector2(r[1], r[2]).distance_to(p))
+			m -= abs(t - (dd[2] + dd[3]) / 2.0) * 0.04
+			if m > bs: bs = m; best = t
+			t += 0.25
+		dd.append(best)
+		door_pts.append(Vector3(c, 0, best) if vert else Vector3(best, 0, c))
+	# build wall segments: every room edge that is inside the house
+	var segs := {}
+	for dd in doors:
+		var key := ("v%.2f" if dd[0] else "h%.2f") % dd[1]
+		if not segs.has(key): segs[key] = [dd[0], dd[1], [], []]
+		segs[key][2].append([dd[2], dd[3]])
+		segs[key][3].append(dd[4])
+	for key in segs:
+		var sg: Array = segs[key]
+		var spans: Array = sg[2]
+		var lo := 1e9; var hi := -1e9
+		for sp in spans: lo = min(lo, sp[0]); hi = max(hi, sp[1])
+		var holes: Array = sg[3]; holes.sort()
+		var cur := lo
+		for hcen in holes:
+			if hcen - 0.8 - cur > 0.05: walls.append([sg[0], sg[1], cur, hcen - 0.8])
+			cur = hcen + 0.8
+		if hi - cur > 0.05: walls.append([sg[0], sg[1], cur, hi])
+	# exit on the east wall of the front row
+	var ez := D + DF * 0.55
+	var keep := []
+	for r in o.props:
+		var ok := true
+		for dp in door_pts:
+			if Vector2(r[1] - dp.x, r[2] - dp.z).length() < 1.45 and not (String(r[4]).contains("n") and r[0].begins_with("rug")): ok = false
+		if Vector2(r[1] - Wt, r[2] - ez).length() < 1.7: ok = false
+		if ok: keep.append(r)
+	o.props = keep
+	o.size = Vector2(Wt, Dt)
+	o.exit_z = ez
+	o.walls = walls
+	o.rooms = rooms
+	# one coin in every new room, on a free spot
+	for rm in rooms:
+		if rm[4] == "main": continue
+		var bp := Vector3((rm[0] + rm[2]) / 2.0, 0, (rm[1] + rm[3]) / 2.0); var bd := -1.0
+		for k in 40:
+			var p := Vector3(rng.randf_range(rm[0] + 1.0, rm[2] - 1.0), 0, rng.randf_range(rm[1] + 1.2, rm[3] - 1.0))
+			var m := 9.0
+			for r in o.props:
+				if String(r[4]).contains("n") and r[0].begins_with("rug"): continue
+				m = min(m, Vector2(r[1] - p.x, r[2] - p.z).length())
+			for dp in door_pts: m = min(m, Vector2(dp.x - p.x, dp.z - p.z).length())
+			if m > bd: bd = m; bp = p
+		o.coins.append(bp)
+	# Granny visits every room through its doorways
+	var pts: Array = o.granny.patrol
+	for dp in door_pts: pts.append(dp)
+	o.granny.patrol = pts
+	# the key
+	var need := "tall" if fi % 2 == 0 else "small"
+	var host := -1
+	var hrm: Array = []
+	var order := range(rooms.size())
+	order.reverse()
+	for pass_ in 2:
+		for ri in order:
+			if host >= 0: break
+			var rm: Array = rooms[ri]
+			if rm[4] == "main": continue
+			var flag := "K" if need == "tall" else "U"
+			var cands := []
+			for i in o.props.size():
+				var r: Array = o.props[i]
+				if r[1] > rm[0] and r[1] < rm[2] and r[2] > rm[1] and r[2] < rm[3] and String(r[4]).contains(flag): cands.append(i)
+			if not cands.is_empty():
+				host = cands[rng.randi() % cands.size()]
+				hrm = rm
+				o.key = {"need": need, "room": ROOM_NAME.get(rm[4], String(rm[4]).to_upper())}
+		if host < 0: need = "small" if need == "tall" else "tall"
+	# make sure the right kind of shape stands near the key
+	if host >= 0:
+		var hr: Array = o.props[host]
+		var want: Array = ["lamp", "coat", "speaker"] if need == "tall" else ["yarn", "shoes", "pillow", "gnome", "clock"]
+		var near := false
+		for r in o.props:
+			if r.size() > 5 and r[5] in want and Vector2(r[1] - hr[1], r[2] - hr[2]).length() < 3.2: near = true
+		if true:
+			var best := Vector2(hr[1] + 1.6, hr[2] + 1.4); var bd := -1.0
+			for k in 24:
+				var a := k * TAU / 24.0
+				var p := Vector2(hr[1], hr[2]) + Vector2(cos(a), sin(a)) * 1.6
+				if p.x < hrm[0] + 0.5 or p.x > hrm[2] - 0.5 or p.y < hrm[1] + 0.5 or p.y > hrm[3] - 0.8: continue
+				var m := 9.0
+				for r in o.props:
+					if r[0].begins_with("rug"): continue
+					m = min(m, Vector2(r[1], r[2]).distance_to(p))
+				if m > bd: bd = m; best = p
+			if need == "tall": o.props.append(["lampRoundFloor", best.x, best.y, 0, "d", "lamp"])
+			else: o.props.append(["@yarn", best.x, best.y, 0, "d", "yarn"])
+	for i in o.props.size():
+		var r: Array = o.props[i]
+		if r.size() > 4: r[4] = String(r[4]).replace("K", "").replace("U", "") + ("KEY" if i == host else "")
+
+const FILL := {
+	"bedroom": ["reading", "pots", "bedside"], "living": ["lounge", "reading", "plants"], "dining": ["dining", "plants", "reading"],
+	"kitchen": ["dining", "bins", "pots"], "bathroom": ["bath", "pots"], "office": ["desk", "reading", "boxes"],
+	"laundry": ["laundry", "bins", "boxes"], "storage": ["boxes", "coats", "boxes"], "patio": ["gardenseat", "pots", "bushes"],
+	"veggie": ["bushes", "bushes", "gardenseat"], "shed": ["boxes", "bins", "boxes"],
+}
+
+static func _fill_rect(o: Dictionary, rm: Array, sets: Array, rng: RandomNumberGenerator) -> void:
+	var w: float = rm[2] - rm[0]; var d: float = rm[3] - rm[1]
+	var want := int(max(0.0, w * d - 55.0) / 16.0) + 1
+	var tries := 0; var si := 0
+	while want > 0 and tries < 300:
+		tries += 1
+		var rows: Array = SETS[sets[si % sets.size()]]
+		var R := 0.0
+		for r in rows: R = max(R, Vector2(r[1], r[2]).length() + 0.45)
+		var c := Vector3(rng.randf_range(rm[0] + R + 1.3, rm[2] - R - 1.3), 0, rng.randf_range(rm[1] + R + 1.0, rm[3] - R - 1.6))
+		var ok := true
+		for r in o.props:
+			if r[0].begins_with("rug"): continue
+			if Vector2(r[1] - c.x, r[2] - c.z).length() < R + 0.9: ok = false; break
+		if Vector2(o.start.x - c.x, o.start.z - c.z).length() < R + 1.5: ok = false
+		if not ok: continue
+		var turn: float = [0.0, 90.0, 180.0, 270.0][rng.randi() % 4]
+		for r in rows:
+			var nr: Array = r.duplicate()
+			var off := Vector2(r[1], r[2]).rotated(deg_to_rad(-turn))
+			nr[1] = c.x + off.x; nr[2] = c.z + off.y; nr[3] = r[3] + turn
+			o.props.append(nr)
+		want -= 1; si += 1
+
+## Put a room's furniture into a rectangle. Things that belong together (a table and its
+## chairs) move as one group; groups against a wall stay against it; the rest spread out
+## to fill bigger rooms. In front-row rooms nothing hangs on the (low) back wall.
+static func _place(o: Dictionary, rows: Array, rm: Array, front: bool, from_front: bool) -> void:
+	var w: float = rm[2] - rm[0]; var d: float = rm[3] - rm[1]
+	var n := rows.size()
+	var grp := range(n)
+	var find := func(a: int) -> int:
+		while grp[a] != a: a = grp[a]
+		return a
+	for a in n:
+		for b in range(a + 1, n):
+			if Vector2(rows[a][1] - rows[b][1], rows[a][2] - rows[b][2]).length() <= 1.15:
+				grp[find.call(a)] = find.call(b)
+	var lo := {}; var hi := {}
+	for a in n:
+		var g: int = find.call(a)
+		var p := Vector2(rows[a][1], rows[a][2])
+		if not lo.has(g): lo[g] = p; hi[g] = p
+		lo[g] = Vector2(min(lo[g].x, p.x), min(lo[g].y, p.y)); hi[g] = Vector2(max(hi[g].x, p.x), max(hi[g].y, p.y))
+	var ku: float = w / RW
+	var kv: float = max(1.0, (d - 2.6) / 4.4)
+	for a in n:
+		var r: Array = rows[a]
+		if front and r.size() > 6 and r[6] >= 1.0 and String(r[4]).contains("n"): continue
+		var g: int = find.call(a)
+		var c: Vector2 = (lo[g] + hi[g]) / 2.0
+		var du: float
+		if lo[g].x < 1.3: du = 0.0
+		elif hi[g].x > RW - 1.3: du = w - RW
+		else: du = c.x * ku - c.x
+		var dv := 0.0
+		if not from_front and lo[g].y > 0.9: dv = c.y * kv - c.y
+		var nr: Array = r.duplicate()
+		nr[1] = rm[0] + r[1] + du
+		nr[2] = (rm[3] + r[2]) if from_front else (rm[1] + r[2] + dv)
+		o.props.append(nr)
 
 static func _shift(o: Dictionary, dx: float, dz: float) -> void:
 	var dv := Vector3(dx, 0, dz)
@@ -565,87 +890,3 @@ static func _shift(o: Dictionary, dx: float, dz: float) -> void:
 	if o.has("bot_under"): o.bot_under = [o.bot_under[0], o.bot_under[1] + dv, o.bot_under[2] + dv]
 	for l in o.lights: l[0] += dv
 	for r in o.props: r[1] += dx; r[2] += dz
-
-static func _plan(o: Dictionary) -> void:
-	if not PLANS.has(o.name): return
-	var side: String = PLANS[o.name][0]
-	var kinds: Array = PLANS[o.name][1]
-	var band := 5.0
-	var back := side == "back"
-	if back: _shift(o, 0, band); o.size = Vector2(o.size.x, o.size.y + band)
-	else: _shift(o, band, 0); o.size = Vector2(o.size.x + band, o.size.y)
-	var Wt: float = o.size.x; var Dt: float = o.size.y
-	var length: float = Wt if back else Dt
-	var walls := []; var zones := []
-	var n: int = kinds.size()
-	var cuts := []
-	for k in n + 1: cuts.append(length * k / n)
-	var toxz := func(u: float, v: float) -> Vector2:   # side-room coords -> world x,z
-		return Vector2(u, v) if back else Vector2(v, Dt - u)
-	# where is the main room's furniture pressed against the dividing wall?
-	var near := []
-	for r in o.props:
-		var dist: float = (r[2] - band) if back else (r[1] - band)
-		if dist < 1.6: near.append(r[1] if back else Dt - r[2])
-	var gap := 1.2
-	var doors := []
-	for k in n:
-		var a: float = cuts[k]; var b: float = cuts[k + 1]
-		var best := (a + b) / 2.0; var bs := -1.0
-		var u := a + 1.0
-		while u <= b - 1.0:
-			var m := 9.0
-			for q in near: m = min(m, abs(q - u))
-			m -= abs(u - (a + b) / 2.0) * 0.05
-			if m > bs: bs = m; best = u
-			u += 0.2
-		doors.append(best)
-	# the wall between the main room and the side rooms, broken by doorways
-	var segs := []
-	var cur := 0.0
-	for dd in doors:
-		segs.append([cur, dd - gap / 2.0]); cur = dd + gap / 2.0
-	segs.append([cur, length])
-	for sg in segs:
-		var ln: float = sg[1] - sg[0]
-		if ln < 0.05: continue
-		var c: float = (sg[0] + sg[1]) / 2.0
-		var cp: Vector2 = toxz.call(c, band)
-		walls.append([cp.x, cp.y, ln if back else 0.16, 0.16 if back else ln])
-	# walls between side rooms, each with a doorway near the main room
-	for k in range(1, n):
-		var cu: float = cuts[k]
-		var l1 := band - 2.0
-		var cp: Vector2 = toxz.call(cu, l1 / 2.0)
-		walls.append([cp.x, cp.y, 0.16 if back else l1, l1 if back else 0.16])
-		var cp2: Vector2 = toxz.call(cu, band - 0.2 + 0.0)
-		walls.append([cp2.x, cp2.y, 0.16 if back else 0.4, 0.4 if back else 0.16])
-	# furnish each side room
-	for k in n:
-		var a: float = cuts[k]; var b: float = cuts[k + 1]; var L := b - a
-		var t: String = kinds[k]
-		var z0: Vector2 = toxz.call(a, 0); var z1: Vector2 = toxz.call(b, band)
-		zones.append([min(z0.x, z1.x), min(z0.y, z1.y), max(z0.x, z1.x), max(z0.y, z1.y), t])
-		for r in FURNISH[t]:
-			var us: float = r[1]
-			var uu: float = (L / 2.0 + us - 100.0) if us >= 50.0 else (us if us >= 0.0 else L + us)
-			var w: Vector2 = toxz.call(a + uu, r[2])
-			var nr: Array = r.duplicate()
-			nr[1] = w.x; nr[2] = w.y; nr[3] = r[3] + (0.0 if back else 90.0)
-			o.props.append(nr)
-		var lc: Vector2 = toxz.call((a + b) / 2.0, band / 2.0)
-		o.lights.append([Vector3(lc.x, 2.2, lc.y), Color("ffcc88"), 0.9, 5.5, false])
-	# Granny pops into one side room on her rounds
-	var dk: int = hash(o.name) % n
-	var inside: Vector2 = toxz.call(doors[dk], band - 1.6)
-	var outside: Vector2 = toxz.call(doors[dk], band + 1.2)
-	var pts: Array = o.granny.patrol
-	var bi := 0
-	for k in pts.size():
-		if Vector2(pts[k].x, pts[k].z).distance_to(outside) < Vector2(pts[bi].x, pts[bi].z).distance_to(outside): bi = k
-	pts.insert(bi + 1, Vector3(outside.x, 0, outside.y))
-	pts.insert(bi + 2, Vector3(inside.x, 0, inside.y))
-	pts.insert(bi + 3, Vector3(outside.x, 0, outside.y))
-	o.granny.patrol = pts
-	o.walls = walls
-	o.zones = zones

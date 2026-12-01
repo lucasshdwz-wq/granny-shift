@@ -21,6 +21,14 @@ var _roll := 0.0
 var _squash := 0.0
 var shape: CollisionShape3D
 var stun := 0.0
+var energy := 1.0       # shift energy: drains while disguised, refills as the thief
+const SMALL_K := ["yarn", "shoes", "pillow", "gnome", "clock"]
+const BIG_K := ["lamp", "coat", "washer", "armchair", "toilet", "speaker", "bush", "tv"]
+
+func shift_cost() -> float:
+	if form in SMALL_K: return 0.7
+	if form in BIG_K: return 1.5
+	return 1.0
 
 func _ready() -> void:
 	collision_layer = 16
@@ -47,6 +55,16 @@ func is_thief() -> bool:
 	return form == ""
 
 func _physics_process(dt: float) -> void:
+	if room.can_move():
+		if form != "":
+			energy -= dt / 12.0 * shift_cost()
+			if energy <= 0.0:
+				energy = 0.0
+				if not (form == "yarn" and _blocked_above()):
+					unbecome()
+					room.toast("Out of SHIFT energy!  POOF!")
+		else:
+			energy = min(1.0, energy + dt / 6.0)
 	_t += dt
 	var inp := Vector2.ZERO
 	if room and room.can_move():
@@ -172,9 +190,9 @@ func turn(dir: int) -> void:
 	_squash = 0.25
 	Sfx.play("tick", -6.0, 0.8)
 
-func unbecome() -> bool:
+func unbecome(force := false) -> bool:
 	if form == "": return false
-	if form == "yarn" and _blocked_above():
+	if form == "yarn" and _blocked_above() and not force:
 		room.toast("No room to stand up under here! Roll out first.")
 		return false
 	if disguise:

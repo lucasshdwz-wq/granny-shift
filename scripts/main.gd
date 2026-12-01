@@ -12,6 +12,10 @@ var story_box: Control
 var ui: CanvasLayer
 var title_box: Control
 var hud: Control
+var energy_box: Control
+var energy_fill: ColorRect
+var energy_label: Label
+var key_label: Label
 var tip_panel: PanelContainer
 var tip_label: Label
 var toast_label: Label
@@ -115,6 +119,23 @@ func _build_ui() -> void:
 	hover_label = _label("", 20, Color.WHITE, 8)
 	hover_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	hud.add_child(hover_label)
+	# shift energy bar
+	energy_box = Control.new(); energy_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	energy_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	energy_box.position = Vector2(24, -96)
+	hud.add_child(energy_box)
+	var eb := ColorRect.new(); eb.color = Color(0.08, 0.06, 0.14, 0.85); eb.size = Vector2(260, 26); eb.position = Vector2(0, 30)
+	energy_box.add_child(eb)
+	energy_fill = ColorRect.new(); energy_fill.color = Color("7be07b"); energy_fill.size = Vector2(252, 18); energy_fill.position = Vector2(4, 34)
+	energy_box.add_child(energy_fill)
+	energy_label = _label("SHIFT", 18, Color("fff4dc"), 6)
+	energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	energy_label.position = Vector2(0, 0)
+	energy_box.add_child(energy_label)
+	key_label = _label("", 20, Color("ffd36b"), 7)
+	key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	key_label.position = Vector2(0, -32)
+	energy_box.add_child(key_label)
 	hud.visible = false
 	# room title card
 	card = VBoxContainer.new(); card.set_anchors_preset(Control.PRESET_CENTER); card.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -142,7 +163,7 @@ func _build_ui() -> void:
 	# story
 	story_box = _menu_box()
 	story_box.add_child(_label("THE HEIST", 64, Color("f3c94b"), 18))
-	story_box.add_child(_label("Granny Grimsby keeps the biggest RUBY in town\non her bedside table. Upstairs. Past her cat.\n\nYou're a tiny thief with one trick:\nyou can SHIFT into any object in her house.\n\nSneak in through the garden, steal the Ruby,\nand get out through the garden gate.\n10 rooms. 1 grumpy granny. Don't move while she's looking!", 26, Color("e8def5"), 8))
+	story_box.add_child(_label("Granny Grimsby keeps the biggest RUBY in town\non her bedside table. Upstairs. Past her cat.\n\nYou're a tiny thief with one trick:\nyou can SHIFT into any object in her house.\n\nSneak in through the garden, steal the Ruby,\nand get out through the garden gate.\n10 floors, 1 key on each. 1 grumpy granny. Don't move while she's looking!", 26, Color("e8def5"), 8))
 	story_box.add_child(_spacer(18))
 	story_box.add_child(_center(_button("LET'S GO", func(): start_game(0))))
 	story_box.visible = false
@@ -301,6 +322,13 @@ func _process(dt: float) -> void:
 	if state == "play":
 		play_time += dt
 		if _frames % 15 == 0: _hud_time()
+	if room and is_instance_valid(room) and room.player and hud.visible:
+		var e: float = room.player.energy
+		energy_fill.size.x = 252.0 * e
+		var low := e < 0.3 and room.player.form != ""
+		energy_fill.color = Color("ff5a4a") if e < 0.3 else (Color("ffd23f") if e < 0.6 else Color("7be07b"))
+		energy_fill.modulate.a = (0.45 + 0.55 * abs(sin(play_time * 10.0))) if low else 1.0
+		energy_label.text = ("SHIFT  —  you are a %s" % room.player.form_name.to_upper()) if room.player.form != "" else ("SHIFT" if e >= 0.15 else "SHIFT  (recharging...)")
 	_toast_t -= dt
 	toast_label.modulate.a = clamp(_toast_t * 2.0, 0.0, 1.0)
 	if hover_label.text != "":
@@ -320,6 +348,13 @@ func update_hud() -> void:
 		t += "\nCoins  %d / %d" % [room.coins_got, room.coins_total]
 	else:
 		t += "\nRuby  %s" % ("GOT IT!" if room.has_ruby else "not yet")
+	if room.data.has("ruby") and room.coins_total > 0:
+		t += "\nRuby  %s" % ("GOT IT!" if room.has_ruby else "not yet")
+	if room.data.has("key"):
+		t += "\nKey  %s" % ("GOT IT!" if room.has_key else "not yet")
+		key_label.text = "KEY:  GOT IT!" if room.has_key else "KEY CLUE:  " + room.key_clue()
+	else:
+		key_label.text = ""
 	t += "\nSecret  %s" % ("★ found!" if room.denture_got else "?")
 	t += "\nStars  %d" % total_stars()
 	info_label.text = t

@@ -50,6 +50,14 @@ var kitty: Kitty
 var denture: Node3D
 var denture_got := false
 var room_time := 0.0
+var key_host: Prop
+var key_node: Node3D
+var has_key := true
+var key_need := ""
+var _key_cd := 0.0
+var escape_ready := true
+const TALL := ["lamp", "coat", "speaker"]
+const SMALL := ["yarn", "shoes", "pillow", "gnome", "clock"]
 var glasses: Array = []   # fragile things on tables: {n, table: Prop, fallen}
 
 static func special(src: String) -> Node3D:
@@ -86,6 +94,7 @@ func _ready() -> void:
 	_build_shell()
 	_build_plan()
 	_build_props()
+	_build_decor()
 	_build_window()
 	_build_door()
 	_build_loot()
@@ -114,6 +123,9 @@ func _ready() -> void:
 		kitty.global_position = data.cat.spawn
 	_build_camera()
 	_tutorial("start")
+	if data.has("key"):
+		get_tree().create_timer(2.4).timeout.connect(func():
+			if is_instance_valid(self) and game.room == self and follow and game.state == "play" and not has_key: toast("KEY CLUE: the elevator key is " + key_clue()))
 
 # ---------------------------------------------------------------- building
 func _build_env() -> void:
@@ -122,8 +134,8 @@ func _build_env() -> void:
 	e.background_mode = Environment.BG_CLEAR_COLOR
 	RenderingServer.set_default_clear_color(Color("12141f"))
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("3a4470")
-	e.ambient_light_energy = 0.5
+	e.ambient_light_color = Color("6a5a70")
+	e.ambient_light_energy = 0.6
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.tonemap_exposure = 1.05
 	e.glow_enabled = false
@@ -193,35 +205,85 @@ func _build_shell() -> void:
 	var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(W + 0.4, 0.42, 0.06)); mi.material_override = edge
 	mi.position = Vector3(W / 2, -0.19, D + 0.13); add_child(mi)
 
-## Side rooms: coloured floors with a faint name, low walls (tall enough inside to block sight).
+## The other rooms on this floor: their own floor (and wallpaper at the back), low walls with doorways.
 func _build_plan() -> void:
 	var outdoor: bool = data.get("outdoor", false)
-	var wmat := Toy.mat(Color("3f6b34") if outdoor else data.panel, 0.85)
-	var cap := Toy.mat(Color("2f5428") if outdoor else data.paper[0], 0.7)
+	for rm in data.get("rooms", []):
+		if rm[4] == "main": continue
+		var look: Array = Levels.LOOK[rm[4]]
+		var x0: float = rm[0]; var z0: float = rm[1]; var x1: float = rm[2]; var z1: float = rm[3]
+		var fm := ShaderMaterial.new(); fm.shader = load("res://scripts/floor.gdshader")
+		fm.set_shader_parameter("c1", look[3]); fm.set_shader_parameter("c2", look[4])
+		var fl := MeshInstance3D.new(); fl.mesh = Toy.boxm(Vector3(x1 - x0, 0.01, z1 - z0)); fl.material_override = fm
+		fl.position = Vector3((x0 + x1) / 2.0, 0.005, (z0 + z1) / 2.0); add_child(fl)
+		if not outdoor and z0 < 0.01:
+			var wm := ShaderMaterial.new(); wm.shader = load("res://scripts/wall.gdshader")
+			wm.set_shader_parameter("paper_a", look[0]); wm.set_shader_parameter("paper_b", look[1]); wm.set_shader_parameter("panel", look[2])
+			var wp := MeshInstance3D.new(); wp.mesh = Toy.boxm(Vector3(x1 - x0, H, 0.02)); wp.material_override = wm
+			wp.position = Vector3((x0 + x1) / 2.0, H / 2.0, 0.011); add_child(wp)
+		var lb := Label3D.new()
+		lb.text = Levels.ROOM_NAME.get(rm[4], String(rm[4]).to_upper())
+		lb.font_size = 80; lb.pixel_size = 0.006; lb.modulate = Color(1, 1, 1, 0.2); lb.outline_size = 0
+		lb.rotation_degrees.x = -90
+		lb.position = Vector3((x0 + x1) / 2.0, 0.02, z1 - 0.45)
+		add_child(lb)
+	var wmat := Toy.mat(Color("3f6b34") if outdoor else Color("e8dcc6"), 0.85)
+	var cap := Toy.mat(Color("2f5428") if outdoor else Color("7a5a3e"), 0.7)
+	var hgt := 1.0
 	for w in data.get("walls", []):
-		var sb := StaticBody3D.new()
-		sb.collision_layer = Prop.L_SOLID; sb.collision_mask = 0
-		var hgt := 0.9 if outdoor else 1.0
-		var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(w[2], hgt, w[3])); mi.material_override = wmat
+		var vert: bool = w[0]; var c: float = w[1]; var ln: float = w[3] - w[2]; var m: float = (w[2] + w[3]) / 2.0
+		var sz := Vector3(0.2, hgt, ln) if vert else Vector3(ln, hgt, 0.2)
+		var sb := StaticBody3D.new(); sb.collision_layer = Prop.L_SOLID; sb.collision_mask = 0
+		var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(sz); mi.material_override = wmat
 		mi.position.y = hgt / 2.0; sb.add_child(mi)
-		var top := MeshInstance3D.new(); top.mesh = Toy.boxm(Vector3(w[2] + 0.04, 0.06, w[3] + 0.04)); top.material_override = cap
+		var top := MeshInstance3D.new(); top.mesh = Toy.boxm(Vector3(sz.x + 0.04, 0.06, sz.z + 0.04)); top.material_override = cap
 		top.position.y = hgt; sb.add_child(top)
-		var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(w[2], 2.2, w[3]); cs.shape = bs
+		var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(sz.x, 2.2, sz.z); cs.shape = bs
 		cs.position.y = 1.1; sb.add_child(cs)
 		nav.add_child(sb)
-		sb.position = Vector3(w[0], 0, w[1])
-	for z in data.get("zones", []):
-		var sx: float = z[2] - z[0]; var sz: float = z[3] - z[1]
-		var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(sx - 0.1, 0.01, sz - 0.1))
-		mi.material_override = Toy.mat(Levels.ZONE_FLOOR.get(z[4], Color.GRAY), 0.9)
-		mi.position = Vector3(z[0] + sx / 2.0, 0.006, z[1] + sz / 2.0)
-		add_child(mi)
-		var lb := Label3D.new()
-		lb.text = {"veggie": "VEGGIE PATCH", "storage": "STORAGE", "lounge": "TV ROOM"}.get(z[4], String(z[4]).to_upper())
-		lb.font_size = 96; lb.pixel_size = 0.006; lb.modulate = Color(1, 1, 1, 0.22); lb.outline_size = 0
-		lb.rotation_degrees.x = -90
-		lb.position = Vector3(z[0] + sx / 2.0, 0.02, z[1] + sz - 0.55 if sz < sx else z[1] + sz / 2.0)
-		add_child(lb)
+		sb.position = Vector3(c, 0, m) if vert else Vector3(m, 0, c)
+
+## Windows and pictures on the back wall wherever nothing tall stands in front.
+func _build_decor() -> void:
+	if data.get("outdoor", false): return
+	var rng := RandomNumberGenerator.new(); rng.seed = hash(data.name) + 3
+	for rm in data.get("rooms", []):
+		if rm[4] == "main" or rm[1] > 0.01: continue
+		var x0: float = rm[0]; var x1: float = rm[2]
+		var spots := []
+		var x := x0 + 1.0
+		while x <= x1 - 1.0:
+			var free := 9.0
+			for p in nav.get_children():
+				if p is Prop and p.position.z < 1.0 and p.size.y + p.position.y > 0.98:
+					free = min(free, abs(p.position.x - x) - p.size.x / 2.0)
+			spots.append([x, free])
+			x += 0.25
+		spots.sort_custom(func(a, b): return a[1] > b[1])
+		var used := []
+		for s in spots:
+			if used.size() >= 3 or s[1] < 0.45: break
+			var clash := false
+			for u in used: if abs(u - s[0]) < 1.7: clash = true
+			if clash: continue
+			used.append(s[0])
+			if used.size() == 1 and s[1] > 0.75 and rm[4] != "bathroom":
+				_build_window(s[0])
+			else:
+				_picture(Vector3(s[0], 1.65, 0.03), rng)
+
+func _picture(pos: Vector3, rng: RandomNumberGenerator) -> void:
+	var root := Node3D.new(); root.position = pos; add_child(root)
+	var w := rng.randf_range(0.5, 0.85); var h := rng.randf_range(0.4, 0.65)
+	var fr := MeshInstance3D.new(); fr.mesh = Toy.boxm(Vector3(w + 0.1, h + 0.1, 0.04))
+	fr.material_override = Toy.mat([Color("c9a24a"), Color("5a3a22"), Color("2b2b2b")][rng.randi() % 3], 0.4); root.add_child(fr)
+	var sky: Color = [Color("f0c27a"), Color("8fb8de"), Color("e8a0a0"), Color("b8d8a8")][rng.randi() % 4]
+	var cv := MeshInstance3D.new(); cv.mesh = Toy.boxm(Vector3(w, h, 0.02)); cv.material_override = Toy.mat(sky, 0.9)
+	cv.position.z = 0.02; root.add_child(cv)
+	for i in 3:
+		var b := MeshInstance3D.new(); b.mesh = Toy.boxm(Vector3(w * rng.randf_range(0.2, 0.5), h * rng.randf_range(0.15, 0.45), 0.01))
+		b.material_override = Toy.mat(Color.from_hsv(rng.randf(), 0.45, rng.randf_range(0.35, 0.8)), 0.9)
+		b.position = Vector3(rng.randf_range(-w, w) * 0.25, -h * 0.5 + b.mesh.size.y * 0.5 + 0.01, 0.032); root.add_child(b)
 
 func _build_props() -> void:
 	for row in data.props:
@@ -239,6 +301,7 @@ func _build_props() -> void:
 		nav.add_child(p)
 		p.position = Vector3(row[1], y, row[2])
 		p.rotation_degrees.y = row[3]
+		if flags.contains("KEY"): key_host = p
 		if disg:
 			if not kinds.has(kind): kinds[kind] = []
 			kinds[kind].append(Vector3(row[1], 0, row[2]))
@@ -257,9 +320,9 @@ func _nice(k: String) -> String:
 		"bush": "bush", "gnome": "garden gnome", "tv": "TV", "washer": "washing machine", "towel": "towel",
 		"bear": "teddy bear", "coat": "coat rack", "toilet": "toilet"}.get(k, k)
 
-func _build_window() -> void:
-	if data.get("window_x", -1.0) < 0.0: return
-	var x: float = data.window_x
+func _build_window(x := -1.0) -> void:
+	if x < 0.0: x = data.get("window_x", -1.0)
+	if x < 0.0: return
 	var root := Node3D.new(); root.position = Vector3(x, 1.55, 0.02); add_child(root)
 	var pane := MeshInstance3D.new(); pane.mesh = Toy.boxm(Vector3(1.3, 1.1, 0.02))
 	var pm := StandardMaterial3D.new(); pm.albedo_color = Color("1d2a52"); pm.emission_enabled = true
@@ -360,6 +423,23 @@ func _build_loot() -> void:
 		area.body_entered.connect(func(b): if b is Player: _get_coin(holder))
 		coins.append(holder)
 	coins_total = coins.size()
+	if key_host and data.has("key"):
+		has_key = false
+		key_need = data.key.need
+		key_node = Node3D.new(); add_child(key_node)
+		var gold := Toy.mat(Color("ffcc33"), 0.2, 1.4)
+		var ring := MeshInstance3D.new(); ring.mesh = Toy.torus(0.05, 0.09); ring.material_override = gold
+		ring.rotation_degrees.x = 90; ring.position.x = -0.12; key_node.add_child(ring)
+		var shaft := MeshInstance3D.new(); shaft.mesh = Toy.boxm(Vector3(0.22, 0.03, 0.03)); shaft.material_override = gold
+		shaft.position.x = 0.05; key_node.add_child(shaft)
+		for t in [0.1, 0.15]:
+			var tooth := MeshInstance3D.new(); tooth.mesh = Toy.boxm(Vector3(0.03, 0.03, 0.06)); tooth.material_override = gold
+			tooth.position = Vector3(t, 0, 0.04); key_node.add_child(tooth)
+		var gl := OmniLight3D.new(); gl.light_color = Color("ffd76a"); gl.light_energy = 0.9; gl.omni_range = 1.1
+		gl.position.y = 0.15; key_node.add_child(gl)
+		var y := key_host.position.y + key_host.size.y + 0.05 if key_need == "tall" else 0.06
+		key_node.position = Vector3(key_host.position.x, y, key_host.position.z)
+		key_node.scale = Vector3.ONE * 1.4
 	if data.has("denture"):
 		denture = Node3D.new(); var dn := Toy.make_denture(); denture.add_child(dn)
 		add_child(denture); denture.position = data.denture
@@ -422,6 +502,7 @@ func _process(dt: float) -> void:
 	lamp_cd = max(0.0, lamp_cd - dt)
 	_update_prints(dt)
 	_update_glasses(dt)
+	_update_key(dt)
 	for c in coins:
 		if is_instance_valid(c) and c.get_child_count() > 0:
 			c.get_child(0).rotation.y += dt * 2.5
@@ -493,7 +574,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			if in_lift:
 				toast("You're in the elevator! Press E to ride it.")
 			elif player.global_position.distance_to(hovered.global_position) <= REACH:
-				if player.form == "yarn" and player._blocked_above():
+				if player.energy < 0.15:
+					toast("Too tired to shift! Wait for the SHIFT bar to fill.")
+				elif player.form == "yarn" and player._blocked_above():
 					toast("Roll out from under there first!")
 				else:
 					player.become(hovered)
@@ -763,9 +846,53 @@ func _get_coin(h: Node3D) -> void:
 		granny.active = true
 		granny.say(data.granny.get("late_line", "Who's in my house?!"), 2.5)
 		Sfx.play("huh", -2.0, 0.8)
+	player.energy = min(1.0, player.energy + 0.35)
 	_tutorial("coin")
-	if coins.is_empty():
-		_open_exit()
+	_check_exit()
+
+func _update_key(dt: float) -> void:
+	_key_cd -= dt
+	if key_node == null or has_key: return
+	key_node.rotation.y += dt * 1.5
+	if not can_move(): return
+	var hp := key_host.global_position; var pp := player.global_position
+	var reach: float = max(key_host.size.x, key_host.size.z) / 2.0 + (0.85 if key_need == "tall" else 1.0)
+	if Vector2(hp.x - pp.x, hp.z - pp.z).length() > reach: return
+	var ok: bool = player.form in (TALL if key_need == "tall" else SMALL)
+	if ok:
+		_get_key()
+	elif _key_cd <= 0.0:
+		_key_cd = 4.0
+		if key_need == "tall":
+			toast("The key is up there, out of reach! Become something TALL (lamp, coat rack).")
+		else:
+			toast("The key is under there, too low! Become something SMALL (yarn, shoes, pillow).")
+
+func key_clue() -> String:
+	if not data.has("key"): return ""
+	if key_need == "tall": return "up HIGH in the %s.  Be TALL!" % data.key.room
+	return "UNDER something in the %s.  Be SMALL!" % data.key.room
+
+func _get_key() -> void:
+	has_key = true
+	Sfx.play("sparkle", -2.0)
+	poof(key_node.global_position, Color("ffd54a"))
+	var tw := create_tween()
+	tw.tween_property(key_node, "global_position", player.global_position + Vector3(0, 1.4, 0), 0.35)
+	tw.tween_property(key_node, "scale", Vector3.ZERO, 0.25)
+	tw.tween_callback(key_node.queue_free)
+	toast("You got the ELEVATOR KEY!" + ("" if coins.is_empty() else "  Now grab the rest of the coins."))
+	game.update_hud()
+	_check_exit()
+
+func _check_exit() -> void:
+	if exit_open: return
+	if not has_key:
+		if coins.is_empty(): toast("All the coins! Now find the elevator KEY.  Clue: " + key_clue())
+		return
+	if not coins.is_empty(): return
+	if data.has("ruby") and not has_ruby: return
+	_open_exit()
 
 func _get_ruby() -> void:
 	if frozen or has_ruby: return
@@ -777,7 +904,7 @@ func _get_ruby() -> void:
 	granny.speed *= 1.15
 	game.update_hud()
 	_tutorial("ruby")
-	_open_exit()
+	_check_exit()
 
 func _open_exit() -> void:
 	exit_open = true
@@ -797,6 +924,17 @@ func _get_denture() -> void:
 
 func caught(line: String) -> void:
 	if frozen: return
+	if escape_ready:
+		escape_ready = false
+		granny.say(line + "  ...OOF, my BACK!", 2.4)
+		_shake = 0.8
+		Sfx.play("bonk", -2.0)
+		if player.form != "": player.unbecome(true)
+		player.stun = 0.0
+		granny.daze(2.4)
+		poof(player.global_position + Vector3(0, 0.6, 0), Color("ffd54a"))
+		toast("She GRABBED you... but you wriggled FREE!  RUN and hide!")
+		return
 	frozen = true
 	granny.say(line, 3.0)
 	granny.meter = 1.0

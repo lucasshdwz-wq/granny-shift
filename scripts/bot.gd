@@ -15,6 +15,7 @@ func _ready() -> void:
 	elif mode == "catch": await catch_test()
 	elif mode == "shots": await shots()
 	elif mode == "all": await all_rooms()
+	elif mode == "escape": await escape_test()
 	say("DONE")
 	get_tree().quit()
 
@@ -29,6 +30,7 @@ func wait_room(i: int) -> void:
 func walk_to(p: Vector3, tol := 0.35, timeout := 14.0, straight := false) -> bool:
 	var t := 0.0
 	var pl := room().player
+	var chk := pl.global_position; var chk_t := 0.0; var side := 0.0
 	while t < timeout:
 		if room().frozen: _release(); return false
 		var here := pl.global_position
@@ -41,6 +43,13 @@ func walk_to(p: Vector3, tol := 0.35, timeout := 14.0, straight := false) -> boo
 				aim = path[1]
 				if Vector2(aim.x - here.x, aim.z - here.z).length() < 0.15 and path.size() > 2: aim = path[2]
 		var dir := Vector2(aim.x - here.x, aim.z - here.z).normalized()
+		chk_t += get_physics_process_delta_time()
+		if chk_t > 0.7:
+			if here.distance_to(chk) < 0.15: side = 0.45
+			chk = here; chk_t = 0.0
+		if side > 0.0:
+			side -= get_physics_process_delta_time()
+			dir = Vector2(-dir.y, dir.x) if int(t * 0.7) % 2 == 0 else Vector2(dir.y, -dir.x)
 		_release()
 		if dir.x > 0.3: Input.action_press("right")
 		if dir.x < -0.3: Input.action_press("left")
@@ -105,9 +114,10 @@ func route_all() -> void:
 		var ok := await walk_to(dn, 0.35, 10.0)
 		if not room().denture_got and bu[0] == -1:
 			await roll_under(dn, bu[1], bu[2])
+		if not room().has_key: await get_key()
 		var smashed := 0
 		for g in room().glasses: if g.fallen: smashed += 1
-		say("ROOM %d %s: coins %d/%d ruby=%s denture=%s exit_open=%s glasses_fallen=%d" % [i + 1, d.name, room().coins_got, room().coins_total, room().has_ruby, room().denture_got, room().exit_open, smashed])
+		say("ROOM %d %s: coins %d/%d ruby=%s denture=%s key=%s exit_open=%s glasses_fallen=%d energy=%.2f" % [i + 1, d.name, room().coins_got, room().coins_total, room().has_ruby, room().denture_got, room().has_key, room().exit_open, smashed, room().player.energy])
 		await walk_to(Vector3(room().W - 0.7, 0, d.exit_z), 0.3)
 		await walk_to(Vector3(room().W + 0.7, 0, d.exit_z), 0.25, 5.0, true)
 		say("   in_lift=%s" % room().in_lift)
@@ -115,6 +125,27 @@ func route_all() -> void:
 	await get_tree().create_timer(2.5).timeout
 	say("final state=%s stars=%d catches=%d" % [game.state, game.total_stars(), game.catches])
 	say(game.end_text.text)
+
+func get_key() -> void:
+	var host: Prop = room().key_host
+	var want: Array = Room.TALL if room().key_need == "tall" else Room.SMALL
+	var best: Prop = null; var bd := 1e9
+	for n in room().nav.get_children():
+		if n is Prop and n.kind in want and n.disguisable:
+			var dd: float = n.global_position.distance_to(host.global_position)
+			if dd < bd: bd = dd; best = n
+	if best == null:
+		say("  no %s shape near the key!" % room().key_need); return
+	await walk_to(best.global_position + Vector3(0, 0, 0.7), 0.45)
+	room().player.become(best)
+	var hp := host.global_position
+	var ap := Vector3(hp.x, 0, hp.z + host.size.z / 2.0 + (0.45 if room().key_need == "tall" else 0.25))
+	var ok := await walk_to(ap, 0.4, 12.0)
+	var pp := room().player.global_position
+	say("  arrived form=%s energy=%.2f dist=%.2f reach=%.2f need=%s" % [room().player.form, room().player.energy, Vector2(pp.x - hp.x, pp.z - hp.z).length(), max(host.size.x, host.size.z) / 2.0 + 0.75, room().key_need])
+	await get_tree().create_timer(0.3).timeout
+	say("  key: shape=%s host=%s ok=%s got=%s" % [best.kind, host.get_meta("src"), ok, room().has_key])
+	room().player.unbecome(true)
 
 func setup_case(kind: String, ppos: Vector3, gpos: Vector3) -> void:
 	if room() == null or room().frozen:
@@ -236,15 +267,50 @@ func shots() -> void:
 
 func all_rooms() -> void:
 	game.start_game(0)
+	var only: String = game._test.get("only", "")
 	for i in Levels.ROOMS.size():
+		if only != "" and not str(i) in only.split(","): continue
 		if i != 0: game.load_room(i)
 		await wait_room(i)
 		calm()
 		await get_tree().create_timer(1.5).timeout
 		await snap("a%d" % (i + 1)); say("shot %d" % i)
 		room().follow = false
-		room().cam.fov = 60
-		room().cam.global_position = Vector3(room().W / 2, 16, 9.0)
-		room().cam.look_at(Vector3(room().W / 2, 0, 3.0))
-		await get_tree().create_timer(0.3).timeout
-		await snap("o%d" % (i + 1))
+		var k := 0
+		for rm in [0]:
+			var cx: float = room().W / 2.0
+			room().cam.fov = 50
+			room().cam.global_position = Vector3(cx, room().W * 0.75 + 6.0, room().D + room().W * 0.35 + 4.0)
+			room().cam.look_at(Vector3(cx, 0, room().D * 0.5))
+			await get_tree().create_timer(0.25).timeout
+			await snap("o%d_%d" % [i + 1, k]); k += 1
+
+func escape_test() -> void:
+	game.start_game(1)
+	await wait_room(1)
+	var r := room()
+	r.granny.active = true; r.granny.visible = true; r.granny.grace = 0.0
+	var gp: Vector3 = r.granny.global_position
+	r.player.global_position = gp + Vector3(0.5, 0, 0)
+	r.granny._start_chase()
+	var t := 0.0
+	while t < 3.0 and r.granny.state != "dazed" and not r.frozen:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+	say("first grab: frozen=%s granny=%s escape_ready=%s" % [r.frozen, r.granny.state, r.escape_ready])
+	t = 0.0
+	while t < 6.0 and not r.frozen:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+	say("standing still after: frozen=%s after %.1fs (expect caught for real)" % [r.frozen, t])
+	# energy
+	await get_tree().create_timer(3.0).timeout
+	await wait_room(1)
+	r = room(); calm()
+	r.player.become(nearest("lamp"))
+	t = 0.0
+	while r.player.form != "" and t < 20.0:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+	say("lamp held for %.1fs before popping (expect ~8s) energy=%.2f" % [t, r.player.energy])
+	t = 0.0
+	while r.player.energy < 0.99 and t < 10.0:
+		await get_tree().physics_frame; t += get_physics_process_delta_time()
+	say("refilled in %.1fs (expect ~6s)" % t)

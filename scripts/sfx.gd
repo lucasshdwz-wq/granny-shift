@@ -15,12 +15,11 @@ func _ready() -> void:
 		add_child(p)
 		_pool.append(p)
 	music = AudioStreamPlayer.new()
-	var m: AudioStreamWAV = load("res://sounds/music.wav")
-	m.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	m.loop_begin = 0
-	m.loop_end = int(m.get_length() * m.mix_rate)
+	# "Sneaky Snitch" by Kevin MacLeod (incompetech.com), CC BY 4.0
+	var m: AudioStreamMP3 = load("res://sounds/sneaky_snitch.mp3")
+	m.loop = true
 	music.stream = m
-	music.volume_db = -9.0
+	music.volume_db = -12.0
 	add_child(music)
 
 func play(n: String, db := 0.0, pitch := 1.0) -> AudioStreamPlayer:
@@ -37,7 +36,7 @@ func start_music() -> void:
 
 ## Faster, higher music while Granny is chasing you.
 func chase(on: bool) -> void:
-	music.pitch_scale = 1.22 if on else 1.0
+	music.pitch_scale = 1.1 if on else 1.0
 
 func toggle_mute() -> void:
 	muted = not muted

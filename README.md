@@ -38,3 +38,4 @@ No AI-generated images, 3D models or voices are used.
 
 ## License
 Code: MIT (see LICENSE). Kenney models: CC0.
+Music: "Sneaky Snitch" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).

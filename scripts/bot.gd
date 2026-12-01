@@ -62,6 +62,9 @@ func nearest(kind: String) -> Prop:
 			if d < bd: bd = d; best = n
 	return best
 
+func K() -> float:
+	return room().data.get("scale", 1.0)
+
 func calm() -> void:
 	room().granny.disabled = true
 	if room().kitty: room().kitty.process_mode = Node.PROCESS_MODE_DISABLED
@@ -120,6 +123,7 @@ func setup_case(kind: String, ppos: Vector3, gpos: Vector3) -> void:
 	await get_tree().create_timer(0.5).timeout
 	await wait_room(2)
 	var r := room()
+	ppos *= K(); gpos *= K()
 	r.granny.active = true; r.granny.visible = true; r.granny.grace = 1.0
 	r.player.global_position = ppos
 	var p := nearest(kind)
@@ -167,7 +171,7 @@ func catch_test() -> void:
 		await get_tree().physics_frame; t += get_physics_process_delta_time()
 	say("F chase started=%s after %.1fs" % [room().granny.state == "chase", t])
 	# flee: keep running to whichever room corner is safest
-	var corners := [Vector3(1.7, 0, 1.7), Vector3(8.3, 0, 1.8), Vector3(9.3, 0, 6.5), Vector3(2.2, 0, 6.6)]
+	var corners := [Vector3(1.7, 0, 1.7) * K(), Vector3(8.3, 0, 1.8) * K(), Vector3(9.3, 0, 6.5) * K(), Vector3(2.2, 0, 6.6) * K()]
 	var ft := 0.0
 	while ft < 9.0 and not room().frozen:
 		var me := room().player.global_position; var gp := room().granny.global_position

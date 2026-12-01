@@ -4,7 +4,7 @@ extends Node3D
 
 const H := 2.6          # wall height
 const REACH := 3.4      # how far you can copy an object from
-const BLEND := 2.0      # a copy blends in within this distance of a real one of the same kind
+const BLEND := 2.5      # a copy blends in within this distance of a real one of the same kind
 
 var game
 var data: Dictionary
@@ -45,6 +45,7 @@ var prints: Array = []    # footprints: {n: Node3D, t: float}
 var _print_dist := 0.0
 var _print_side := 1.0
 var _last_pp := Vector3.ZERO
+var _print_id := 0
 var kitty: Kitty
 var denture: Node3D
 var denture_got := false
@@ -66,8 +67,8 @@ static func special(src: String) -> Node3D:
 	return Node3D.new()
 
 func setup(g, d: Dictionary, i: int) -> void:
-	game = g; data = d; index = i
-	W = d.size.x; D = d.size.y
+	game = g; data = Levels.grow(d); index = i
+	W = data.size.x; D = data.size.y
 
 func _ready() -> void:
 	Sfx.chase(false)
@@ -183,6 +184,9 @@ func _build_shell() -> void:
 	_box(Vector3(0.2, H, a + 0.2), Vector3(W + 0.1, H / 2, a / 2 - 0.1), wm)
 	_box(Vector3(0.2, H, D - b), Vector3(W + 0.1, H / 2, (b + D) / 2), wm)
 	_box(Vector3(0.2, H - 2.1, gap), Vector3(W + 0.1, 2.1 + (H - 2.1) / 2, ez), wm)
+	# invisible front wall so nobody walks off the edge
+	var fw := _box(Vector3(W + 0.4, H, 0.3), Vector3(W / 2, H / 2, D + 0.15), wm)
+	fw.get_child(0).visible = false
 	# skirting along the front edge so the cut-away looks finished
 	var edge := Toy.mat(Color("2b2230"), 0.8)
 	var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(W + 0.4, 0.42, 0.06)); mi.material_override = edge
@@ -344,13 +348,22 @@ func _build_loot() -> void:
 		area.add_child(cs); add_child(area); area.position = Vector3(data.ruby.x, 0.5, data.ruby.z + 0.45)
 		area.body_entered.connect(func(b): if b is Player: _get_ruby())
 
+const CAM_OFF := Vector3(0, 10.4, 9.6)
+
+## Where the camera looks: follows the player but never shows much past the walls.
+func _cam_focus(p: Vector3) -> Vector3:
+	var hx := 5.4
+	var x: float = W / 2 if W <= hx * 2 else clamp(p.x, hx, W - hx + 0.8)
+	var z: float = D / 2 if D <= 8.8 else clamp(p.z, 4.4, D - 4.4)
+	return Vector3(x, 0, z + 0.35)
+
 func _build_camera() -> void:
 	cam = Camera3D.new()
 	cam.fov = 42.0
 	add_child(cam)
-	_cam_base = Vector3(W / 2, 9.6, D + 5.6)
+	_cam_base = _cam_focus(data.start) + CAM_OFF
 	cam.position = _cam_base
-	cam.look_at(Vector3(W / 2, 0, D / 2 + 0.35))
+	cam.look_at(cam.position - CAM_OFF)
 	cam.current = true
 
 # ---------------------------------------------------------------- play
@@ -387,9 +400,16 @@ func _process(dt: float) -> void:
 	# gentle camera follow + shake
 	var target := _cam_base
 	if follow:
-		target += Vector3((player.global_position.x - W / 2) * 0.18, 0, (player.global_position.z - D / 2) * 0.12)
+		target = _cam_focus(player.global_position) + CAM_OFF
 	else:
-		target += Vector3(sin(_t * 0.15) * 1.5, 0, 0)
+		target = _cam_focus(Vector3(W / 2 + sin(_t * 0.15) * W * 0.3, 0, D / 2)) + CAM_OFF
+	# never let the thief wander out of the house
+	var pp := player.global_position
+	if follow and not frozen:
+		var lift_zone: bool = abs(pp.z - data.exit_z) < 0.6 and pp.x < W + 1.4
+		var nx: float = clamp(pp.x, 0.2, (W + 1.3) if lift_zone else (W - 0.2))
+		var nz: float = clamp(pp.z, 0.2, D - 0.2)
+		if nx != pp.x or nz != pp.z: player.global_position = Vector3(nx, pp.y, nz)
 	_shake = max(0.0, _shake - dt * 2.5)
 	var sh := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.15
 	cam.position = cam.position.lerp(target, 1.0 - exp(-3.0 * dt)) + sh
@@ -526,7 +546,8 @@ func _update_prints(dt: float) -> void:
 			n.material_override = Toy.mat(Color("3a2618"), 0.9)
 			n.scale = Vector3(0.75, 1, 1.5); n.rotation.y = ang
 			add_child(n); n.global_position = pp + side + Vector3(0, 0.012, 0)
-			prints.append({"n": n, "t": 0.0, "id": prints.size() + int(_t * 1000)})
+			_print_id += 1
+			prints.append({"n": n, "t": 0.0, "id": _print_id})
 	_last_pp = player.global_position
 	for i in range(prints.size() - 1, -1, -1):
 		var f = prints[i]

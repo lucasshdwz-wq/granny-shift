@@ -36,7 +36,7 @@ var _ready_nav := false
 var decoy: Node3D
 var saw_player := false   # true this frame
 var disabled := false
-var grace := 3.0          # seconds at room start where she can't spot you
+var grace := 5.0          # seconds at room start where she can't spot you
 var _last_seen := Vector3.ZERO   # chase: where she last saw you
 var _saw_shift := false          # chase: she watched you turn into something
 var _prev_form := ""
@@ -135,7 +135,7 @@ func _physics_process(dt: float) -> void:
 	if state in ["patrol", "look", "suspicious"]:
 		var fwd := -global_transform.basis.z; fwd.y = 0
 		var fp = room.visible_print(global_position, fwd, _range(), view_angle + 10.0)
-		if fp != null and fp.id != _tracked:
+		if fp != null and fp.id > _tracked:
 			state = "track"
 			say(LINES_TRACK.pick_random(), 2.4)
 			Sfx.play("huh", -4.0)

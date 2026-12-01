@@ -241,9 +241,9 @@ const ROOMS := [
 		"exit_z": 6.0,
 		"coins": [Vector3(6.0, 0, 4.0), Vector3(11.3, 0, 1.6), Vector3(8.4, 0, 1.4)],
 		"denture": Vector3(0.5, 0.05, 1.6),
-		"cat": {"spawn": Vector3(6.0, 0, 6.6), "patrol": [Vector3(2.6, 0, 6.6), Vector3(9.8, 0, 6.8), Vector3(10.4, 0, 2.6), Vector3(4.4, 0, 2.0)]},
+		"cat": {"spawn": Vector3(6.0, 0, 6.6), "patrol": [Vector3(5.0, 0, 6.6), Vector3(9.8, 0, 6.8), Vector3(10.4, 0, 2.6), Vector3(4.4, 0, 2.0)]},
 		"granny": {"spawn": Vector3(10.0, 0, 6.0), "speed": 1.65, "range": 7.6, "late": false,
-			"patrol": [Vector3(10.4, 0, 2.6), Vector3(3.0, 0, 2.2), Vector3(2.2, 0, 6.6), Vector3(9.6, 0, 6.8)]},
+			"patrol": [Vector3(10.4, 0, 2.6), Vector3(3.0, 0, 2.2), Vector3(4.2, 0, 5.4), Vector3(9.6, 0, 6.8)]},
 		"lights": [[Vector3(6.0, 2.4, 4.0), Color("ffbf73"), 1.8, 7.0, true], [Vector3(10.0, 1.4, 0.6), Color("9fffb0"), 0.9, 3.5, false], [Vector3(1.6, 1.7, 0.5), Color("ffbf73"), 1.0, 4.0, false]],
 		"props": [
 			["bookcaseOpen", 4.6, 0.35, 0, ""], ["bookcaseClosedWide", 5.9, 0.35, 0, ""], ["bookcaseOpen", 7.2, 0.35, 0, ""],
@@ -309,9 +309,9 @@ const ROOMS := [
 		"exit_z": 2.0,
 		"coins": [Vector3(6.5, 0, 6.8), Vector3(9.6, 0, 4.2)],
 		"denture": Vector3(12.5, 0.05, 7.4),
-		"cat": {"spawn": Vector3(8.0, 0, 6.0), "patrol": [Vector3(8.0, 0, 6.6), Vector3(3.0, 0, 6.0), Vector3(5.0, 0, 3.0), Vector3(10.6, 0, 6.4)]},
+		"cat": {"spawn": Vector3(8.0, 0, 6.0), "patrol": [Vector3(8.0, 0, 6.6), Vector3(5.2, 0, 6.2), Vector3(5.0, 0, 3.0), Vector3(10.6, 0, 6.4)]},
 		"granny": {"spawn": Vector3(11.0, 0, 3.0), "speed": 1.8, "range": 8.0, "late": false,
-			"patrol": [Vector3(11.0, 0, 3.0), Vector3(4.0, 0, 2.4), Vector3(2.4, 0, 4.6), Vector3(7.0, 0, 5.2), Vector3(11.6, 0, 6.0)]},
+			"patrol": [Vector3(11.0, 0, 3.0), Vector3(4.0, 0, 2.4), Vector3(4.0, 0, 3.8), Vector3(7.0, 0, 5.2), Vector3(11.6, 0, 6.0)]},
 		"lights": [[Vector3(12.0, 2.4, 2.0), Color("ffd9a0"), 1.6, 6.0, true], [Vector3(4.0, 1.6, 0.6), Color("ffbf73"), 0.8, 4.0, false]],
 		"props": [
 			["@bush", 0.7, 0.8, 0, "d", "bush"], ["@bush", 1.6, 0.85, 40, "d", "bush"],
@@ -326,3 +326,81 @@ const ROOMS := [
 		],
 	},
 ]
+
+## Rooms were too cramped: stretch every room. Things hugging a wall stay hugging it,
+## everything else spreads out. The bathroom (two hunters) gets the most room.
+static func grow(d: Dictionary) -> Dictionary:
+	var s: float = d.get("grow", 1.8 if d.has("cat") else 1.5)
+	var W: float = d.size.x; var D: float = d.size.y
+	var o: Dictionary = d.duplicate(true)
+	o.size = Vector2(W * s, D * s)
+	o.scale = s
+	var fx := func(x: float) -> float:
+		if x < 1.0: return x
+		if x > W - 1.0: return W * s - (W - x)
+		return x * s
+	var fz := func(z: float) -> float:
+		if z < 1.0: return z
+		if z > D - 1.0: return D * s - (D - z)
+		return z * s
+	var fv := func(v: Vector3) -> Vector3: return Vector3(fx.call(v.x), v.y, fz.call(v.z))
+	o.start = fv.call(d.start)
+	o.exit_z = fz.call(d.exit_z)
+	if d.get("window_x", -1.0) >= 0.0: o.window_x = fx.call(d.window_x)
+	o.coins = d.coins.map(func(c): return fv.call(c))
+	if d.has("denture"): o.denture = fv.call(d.denture)
+	if d.has("ruby"): o.ruby = fv.call(d.ruby)
+	o.granny.spawn = fv.call(d.granny.spawn)
+	o.granny.patrol = d.granny.patrol.map(func(p): return fv.call(p))
+	if d.has("cat"):
+		o.cat.spawn = fv.call(d.cat.spawn)
+		o.cat.patrol = d.cat.patrol.map(func(p): return fv.call(p))
+	if d.has("bot_under"):
+		o.bot_under = [d.bot_under[0], fv.call(d.bot_under[1]), fv.call(d.bot_under[2])]
+	var ls := []
+	for l in d.lights:
+		var nl: Array = l.duplicate()
+		nl[0] = fv.call(l[0]); nl[3] = l[3] * s
+		ls.append(nl)
+	o.lights = ls
+	var ps := []
+	for r in d.props:
+		var nr: Array = r.duplicate()
+		nr[1] = fx.call(r[1]); nr[2] = fz.call(r[2])
+		ps.append(nr)
+	o.props = ps
+	_fill(o, W * D * s * s - W * D)
+	return o
+
+## Extra hiding spots for the new space: pairs of things already in the room
+## (so they blend in), kept clear of loot, paths, the start and the exit.
+static func _fill(o: Dictionary, extra_area: float) -> void:
+	var pool := []
+	for r in o.props:
+		var fl: String = r[4]
+		if fl.contains("d") and not fl.contains("g") and not fl.contains("l") and r.size() > 5 and not (r[5] in ["yarn", "cat", "speaker", "shoes", "lamp", "tv", "washer"]) and not String(r[0]).begins_with("@yarn"):
+			pool.append(r)
+	if pool.is_empty(): return
+	var rng := RandomNumberGenerator.new(); rng.seed = hash(o.name)
+	var avoid: Array = [o.start, Vector3(o.size.x, 0, o.exit_z)] + o.coins
+	if o.has("denture"): avoid.append(o.denture)
+	if o.has("ruby"): avoid.append(o.ruby)
+	if o.has("bot_under"): avoid += [o.bot_under[1], o.bot_under[2]]
+	var paths: Array = o.granny.patrol.duplicate()
+	if o.has("cat"): paths += o.cat.patrol
+	var want := int(extra_area / 7.0)
+	var tries := 0
+	while want > 0 and tries < 400:
+		tries += 1
+		var src: Array = pool[rng.randi() % pool.size()]
+		var c := Vector3(rng.randf_range(1.2, o.size.x - 1.6), 0, rng.randf_range(1.2, o.size.y - 1.2))
+		var ok := true
+		for a in avoid: if Vector2(a.x - c.x, a.z - c.z).length() < 1.8: ok = false
+		for a in paths: if Vector2(a.x - c.x, a.z - c.z).length() < 1.3: ok = false
+		for r in o.props: if Vector2(r[1] - c.x, r[2] - c.z).length() < 1.5: ok = false
+		if not ok: continue
+		for k in 2:
+			var nr: Array = src.duplicate()
+			nr[1] = c.x + k * 0.6; nr[2] = c.z + k * 0.25; nr[3] = rng.randf_range(-40, 40)
+			o.props.append(nr)
+		want -= 2

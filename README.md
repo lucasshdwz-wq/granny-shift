@@ -2,21 +2,27 @@
 
 A cosy prop-hunt sneaking game made for **GitHub Game Off 2026** (theme: **SHIFT**).
 
-You're a tiny thief breaking into Granny's toy-like house at night. Sneak in through the garden, work your way through 10 rooms over two floors, steal her ruby from her bedroom and escape through the garden gate.
+You're a tiny thief breaking into Granny's toy-like house at night. Every floor is a whole house plan with 4 to 5 rooms. Find the hidden **key** on each of the 10 floors, grab the coins, steal her ruby and escape.
 
-Shift into bushes, gnomes, chairs, boxes, lamps, yarn balls, TVs, washing machines, speakers, shoes and even a cat to hide in plain sight. Granny patrols with her torch: move while she's looking, or look out of place, and she'll come over and poke you. If she spots you, she chases you (and throws her slipper). Upstairs, Mittens the cat sniffs out disguises and meows for Granny.
+Shift into lamps, gnomes, chairs, boxes, yarn balls, TVs, washing machines, speakers, shoes and even a cat to hide in plain sight. Granny patrols with her torch: move while she's looking, or look out of place, and she'll come over and poke you. If she grabs you the first time, you wriggle free and get a head start. Upstairs, Mittens the cat sniffs out disguises and meows for Granny.
 
-- **Elevators**: each room ends in an elevator. Step inside and press E. Granny can't follow you in.
-- **Powers**: alarm clock, TV and washing machine leave noisy decoys; lamps cause lights-out; a speaker plays a lullaby that sends Granny to sleep (once per room); shoes leave muddy footprints Granny must follow to the end; the cat costume fools Granny but not the real cat.
-- **Glasses on tables**: bump a table or wobble under it and the glasses smash.
-- **Stars**: 3 per room (finish, never caught, find the golden dentures). 30 in total, with a final rank.
+- **Keys**: every floor has a key and a clue. High keys need a TALL shape (a lamp), keys under furniture need a SMALL one (a yarn ball).
+- **Shift energy**: staying disguised drains the SHIFT bar. Big shapes drain it faster, small ones slower, coins refill it. When it runs out: POOF, you're the thief again.
+- **Locked doors**: one shortcut per floor is locked. Only something small fits through the gap underneath.
+- **Pebbles**: throw one (T or right-click) and Granny goes to check the noise. 3 per floor.
+- **Mud**: walk as shoes to leave a short muddy trail. Granny follows a new trail once, then it dries up.
+- **Powers**: clocks, TVs and washing machines make noisy decoys; lamps cause lights-out; a speaker plays a lullaby that sends Granny to sleep.
+- **Difficulty**: pick Easy, Normal or Hard at the start.
+- **Mini-map** in the corner shows the rooms, Granny and the key room.
+- **Stars**: 3 per floor (finish, never caught, find the golden dentures).
 
 ## Controls
 - **WASD**: sneak
 - **Mouse + click**: turn into the object you point at
 - **Space**: turn back into the thief
 - **Q / F**: turn the object you've become
-- **E**: use the object's power, hold in a sneeze under a table, or ride the elevator
+- **E**: use the object's power, or ride the elevator
+- **T / right-click**: throw a pebble
 - **R** restart room, **M** mute, **Esc** pause
 
 ## How it was made

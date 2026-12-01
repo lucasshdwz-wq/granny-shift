@@ -57,10 +57,10 @@ func is_thief() -> bool:
 func _physics_process(dt: float) -> void:
 	if room.can_move():
 		if form != "":
-			energy -= dt / 12.0 * shift_cost()
+			energy -= dt / 12.0 * shift_cost() * {"EASY": 0.7, "HARD": 1.25}.get(String(room.game.get("difficulty")), 1.0)
 			if energy <= 0.0:
 				energy = 0.0
-				if not (form == "yarn" and _blocked_above()):
+				if not (form in SMALL_K and _blocked_above()):
 					unbecome()
 					room.toast("Out of SHIFT energy!  POOF!")
 		else:
@@ -171,7 +171,7 @@ func become(p: Prop) -> void:
 	add_child(disguise)
 	visual.visible = false
 	_squash = 0.5
-	if form == "yarn":
+	if form in SMALL_K:
 		collision_mask = Prop.L_SOLID
 		(shape.shape as CapsuleShape3D).radius = 0.17
 		(shape.shape as CapsuleShape3D).height = 0.34
@@ -192,7 +192,7 @@ func turn(dir: int) -> void:
 
 func unbecome(force := false) -> bool:
 	if form == "": return false
-	if form == "yarn" and _blocked_above() and not force:
+	if form in SMALL_K and _blocked_above() and not force:
 		room.toast("No room to stand up under here! Roll out first.")
 		return false
 	if disguise:

@@ -17,6 +17,7 @@ func _ready() -> void:
 	elif mode == "all": await all_rooms()
 	elif mode == "escape": await escape_test()
 	elif mode == "mud": await mud_test()
+	elif mode == "extras": await extras_test()
 	say("DONE")
 	get_tree().quit()
 
@@ -107,6 +108,9 @@ func route_all() -> void:
 			else:
 				await walk_to(c)
 			await get_tree().create_timer(0.15).timeout
+		for cn in room().coins:
+			if is_instance_valid(cn) and cn.visible: say("  MISSED coin at %s player at %s locked=%s" % [cn.global_position, room().player.global_position, d.get("locked")])
+		if game._test.has("stop"): get_tree().quit(); return
 		if d.has("ruby"):
 			await walk_to(Vector3(d.ruby.x, 0, d.ruby.z + 0.6), 0.3)
 		# the secret dentures
@@ -353,3 +357,42 @@ func mud_test() -> void:
 	say("same trail again -> followed again=%s (expect false)" % again)
 	await get_tree().create_timer(9.0).timeout
 	say("after ~13s prints left=%d (expect 0)" % r.prints.size())
+
+
+func extras_test() -> void:
+	game.start_game(1)
+	await wait_room(1)
+	var r := room()
+	var g := r.granny
+	g.grace = 999.0
+	await get_tree().create_timer(2.0).timeout
+	say("granny state before=%s at %s" % [g.state, g.global_position])
+	var spot := g.global_position + Vector3(3.0, 0, 0)
+	spot.x = clamp(spot.x, 1.0, r.W - 1.0)
+	r.player.global_position = spot + Vector3(-2.0, 0, 2.0)
+	r._throw_pebble(spot)
+	await get_tree().create_timer(0.9).timeout
+	say("after pebble state=%s target=%s pebbles=%d" % [g.state, g._target, r.pebbles])
+	await get_tree().create_timer(4.0).timeout
+	say("4s later state=%s dist_to_spot=%.2f" % [g.state, g.global_position.distance_to(spot)])
+	# locked door squeeze
+	g.disabled = true
+	var lk = r.data.get("locked")
+	if lk == null: say("NO LOCKED DOOR"); return
+	var vert: bool = lk[0]; var c: float = lk[1]; var m: float = lk[2]
+	var dp := Vector3(c, 0, m) if vert else Vector3(m, 0, c)
+	var nrm := Vector3(1, 0, 0) if vert else Vector3(0, 0, 1)
+	r.player.unbecome(true)
+	r.player.global_position = dp - nrm * 1.2
+	await get_tree().create_timer(0.3).timeout
+	await walk_to(dp + nrm * 1.2, 0.3, 4.0, true)
+	say("thief through locked door? side=%.2f (want <0)" % (r.player.global_position - dp).dot(nrm))
+	var y: Prop = nearest("yarn")
+	r.player.become(y)
+	r.player.global_position = dp - nrm * 1.2
+	await get_tree().create_timer(0.3).timeout
+	await walk_to(dp + nrm * 1.2, 0.3, 4.0, true)
+	say("yarn through locked door? side=%.2f (want >0) form=%s" % [(r.player.global_position - dp).dot(nrm), r.player.form])
+	var ok := r.player.unbecome()
+	say("stand up inside door blocked? unbecome=%s" % ok)
+	get_tree().quit()

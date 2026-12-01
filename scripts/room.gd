@@ -56,6 +56,7 @@ var has_key := true
 var key_need := ""
 var _key_cd := 0.0
 var escape_ready := true
+var pebbles := 3
 const TALL := ["lamp", "coat", "speaker"]
 const SMALL := ["yarn", "shoes", "pillow", "gnome", "clock"]
 var glasses: Array = []   # fragile things on tables: {n, table: Prop, fallen}
@@ -93,6 +94,7 @@ func _ready() -> void:
 	add_child(nav)
 	_build_shell()
 	_build_plan()
+	_build_locked()
 	_build_props()
 	_build_decor()
 	_build_window()
@@ -109,6 +111,12 @@ func _ready() -> void:
 	granny.room = self; granny.player = player
 	add_child(granny)
 	granny.configure(gc)
+	match String(game.get("difficulty")):
+		"EASY":
+			granny.speed *= 0.82; granny.view_range *= 0.8
+		"HARD":
+			granny.speed *= 1.18; granny.view_range *= 1.15
+	if granny.spot: granny.spot.spot_range = granny.view_range + 1.5
 	granny.global_position = gc.spawn
 	var first: Vector3 = gc.patrol[0] - gc.spawn
 	if first.length() > 0.1: granny.rotation.y = atan2(-first.x, -first.z)
@@ -138,16 +146,16 @@ func _build_env() -> void:
 	e.ambient_light_energy = 0.6
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.tonemap_exposure = 1.05
-	e.glow_enabled = false
-	e.glow_intensity = 0.35
-	e.glow_bloom = 0.0
-	e.glow_hdr_threshold = 1.3
+	e.glow_enabled = true
+	e.glow_intensity = 0.55
+	e.glow_bloom = 0.04
+	e.glow_hdr_threshold = 1.05
 	e.glow_strength = 0.9
 	e.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	for gi in 7: e.set_glow_level(gi, 1.0 if gi in [1, 2, 3] else 0.0)
 	e.adjustment_enabled = true
-	e.adjustment_saturation = 1.08
-	e.adjustment_contrast = 1.05
+	e.adjustment_saturation = 1.14
+	e.adjustment_contrast = 1.08
 	we.environment = e
 	add_child(we)
 	var moon := DirectionalLight3D.new()
@@ -243,6 +251,31 @@ func _build_plan() -> void:
 		nav.add_child(sb)
 		sb.position = Vector3(c, 0, m) if vert else Vector3(m, 0, c)
 
+## The locked shortcut door: only something small fits through the gap underneath.
+func _build_locked() -> void:
+	var lk = data.get("locked")
+	if lk == null: return
+	var vert: bool = lk[0]; var c: float = lk[1]; var m: float = lk[2]
+	var sb := StaticBody3D.new(); sb.collision_layer = Prop.L_LOW; sb.collision_mask = 0
+	var wood := Toy.mat(Color("b5462f"), 0.6)
+	var sz := Vector3(0.12, 1.75, 1.6) if not vert else Vector3(0.12, 1.75, 1.6)
+	var panel := MeshInstance3D.new(); panel.mesh = Toy.boxm(sz); panel.material_override = wood
+	panel.position.y = 0.38 + sz.y / 2.0; sb.add_child(panel)
+	for k in 2:
+		var pl := MeshInstance3D.new(); pl.mesh = Toy.boxm(Vector3(0.14, 0.6, 0.55)); pl.material_override = Toy.mat(Color("8c3322"), 0.65)
+		pl.position = Vector3(0, 0.85 + k * 0.8, 0); sb.add_child(pl)
+	var lockm := MeshInstance3D.new(); lockm.mesh = Toy.boxm(Vector3(0.22, 0.24, 0.2))
+	lockm.material_override = Toy.mat(Color("d4a531"), 0.3, 0.4)
+	lockm.position = Vector3(0, 1.2, 0.55); sb.add_child(lockm)
+	var lb := Label3D.new(); lb.text = "LOCKED\nsqueeze under\nas something small!"; lb.font_size = 44; lb.pixel_size = 0.006
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED; lb.modulate = Color(1, 0.9, 0.6); lb.outline_size = 8
+	lb.position.y = 2.45; sb.add_child(lb)
+	var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(0.14, 2.2, 1.6); cs.shape = bs
+	cs.position.y = 1.1; sb.add_child(cs)
+	nav.add_child(sb)
+	sb.position = Vector3(c, 0, m) if vert else Vector3(m, 0, c)
+	if not vert: sb.rotation.y = PI / 2.0
+
 ## Windows and pictures on the back wall wherever nothing tall stands in front.
 func _build_decor() -> void:
 	if data.get("outdoor", false): return
@@ -302,6 +335,14 @@ func _build_props() -> void:
 		p.position = Vector3(row[1], y, row[2])
 		p.rotation_degrees.y = row[3]
 		if flags.contains("KEY"): key_host = p
+		if model.begins_with("lamp"):
+			# a warm glowing bulb so lamps look switched on
+			var bulb := MeshInstance3D.new(); bulb.mesh = Toy.sphere(0.07 if model.contains("Floor") else 0.05)
+			var bm := StandardMaterial3D.new(); bm.albedo_color = Color("fff1c9"); bm.emission_enabled = true
+			bm.emission = Color("ffcf7a"); bm.emission_energy_multiplier = 3.0
+			bulb.material_override = bm
+			bulb.position.y = p.size.y * (0.86 if model.contains("Floor") else 0.7)
+			p.add_child(bulb)
 		if disg:
 			if not kinds.has(kind): kinds[kind] = []
 			kinds[kind].append(Vector3(row[1], 0, row[2]))
@@ -576,13 +617,15 @@ func _unhandled_input(ev: InputEvent) -> void:
 			elif player.global_position.distance_to(hovered.global_position) <= REACH:
 				if player.energy < 0.15:
 					toast("Too tired to shift! Wait for the SHIFT bar to fill.")
-				elif player.form == "yarn" and player._blocked_above():
+				elif player.form in Player.SMALL_K and player._blocked_above():
 					toast("Roll out from under there first!")
 				else:
 					player.become(hovered)
 					_tutorial("disguised")
 			else:
 				toast("Too far away. Sneak closer!")
+	elif ev.is_action_pressed("throw") or (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT):
+		_throw_pebble()
 	elif ev.is_action_pressed("back"):
 		if player.unbecome():
 			_tutorial("undisguised")
@@ -622,6 +665,41 @@ func _use_power() -> void:
 			toast("Turn into an object first. Some objects have a power on  E.")
 		_:
 			toast("This object has no power. Try a clock, lamp, TV, speaker or washing machine.")
+
+## Toss a pebble where the mouse points. The clack draws Granny over to look.
+func _throw_pebble(at = null) -> void:
+	if player.form != "":
+		toast("Only the thief can throw pebbles. Press SPACE to turn back first."); return
+	if pebbles <= 0:
+		toast("No pebbles left on this floor!"); return
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp); var n := cam.project_ray_normal(mp)
+	if n.y > -0.01: return
+	var hit: Vector3 = o + n * (-o.y / n.y)
+	if at is Vector3: hit = at
+	var from := player.global_position
+	var d := hit - from; d.y = 0
+	if d.length() > 7.0: d = d.normalized() * 7.0
+	var to := from + d
+	to.x = clamp(to.x, 0.3, W - 0.3); to.z = clamp(to.z, 0.3, D - 0.3)
+	pebbles -= 1
+	game.update_hud()
+	Sfx.play("whoosh", -6.0, 1.4)
+	var pb := MeshInstance3D.new(); pb.mesh = Toy.sphere(0.06); pb.material_override = Toy.mat(Color("9a9aa6"), 0.7)
+	add_child(pb)
+	var start := from + Vector3(0, 1.0, 0)
+	var tw := create_tween()
+	tw.tween_method(func(k: float):
+		if is_instance_valid(pb):
+			var p := start.lerp(to, k); p.y = lerp(start.y, 0.06, k) + sin(k * PI) * 1.4
+			pb.global_position = p, 0.0, 1.0, 0.55)
+	tw.tween_callback(func():
+		Sfx.play("click", 0.0, 0.7)
+		Sfx.play("tick", -2.0, 0.6)
+		poof(to + Vector3(0, 0.1, 0), Color("c9c9d6"))
+		granny.hear(to)
+		var fade := pb.create_tween(); fade.tween_interval(4.0); fade.tween_property(pb, "scale", Vector3.ZERO, 0.4); fade.tween_callback(pb.queue_free))
+	toast("Pebble! (%d left)" % pebbles)
 
 func _lights_out() -> void:
 	dark_t = 7.0; lamp_cd = 16.0

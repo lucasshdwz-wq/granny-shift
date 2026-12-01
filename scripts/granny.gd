@@ -301,6 +301,16 @@ func alert(pos: Vector3, chase: bool) -> void:
 		say("Mittens? What did you find?", 2.0)
 		_set_mark()
 
+## A noise (a thrown pebble): she goes to look if she's close enough and not busy.
+func hear(pos: Vector3) -> void:
+	if not active or disabled: return
+	if state not in ["patrol", "look", "suspicious", "track"]: return
+	if global_position.distance_to(pos) > 11.0: return
+	state = "investigate"; _target = pos
+	say(["What was THAT?!", "Who's there? Hello?", "Mittens, did you knock something over?"].pick_random(), 2.2)
+	Sfx.play("huh", -4.0)
+	_set_mark()
+
 ## She grabbed you but you wriggled free: she needs a moment.
 func daze(t: float) -> void:
 	state = "dazed"; _wait = t

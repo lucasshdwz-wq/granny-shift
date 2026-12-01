@@ -690,11 +690,11 @@ static func _house(o: Dictionary, fi: int) -> void:
 			if abs(A[2] - B[0]) < 0.01 or abs(B[2] - A[0]) < 0.01:
 				var wx: float = A[2] if abs(A[2] - B[0]) < 0.01 else A[0]
 				var z0: float = max(A[1], B[1]); var z1: float = min(A[3], B[3])
-				if z1 - z0 > 2.0: doors.append([true, wx, z0, z1])
+				if z1 - z0 > 2.0: doors.append([true, wx, z0, z1, i, j])
 			elif abs(A[3] - B[1]) < 0.01 or abs(B[3] - A[1]) < 0.01:
 				var wz: float = A[3] if abs(A[3] - B[1]) < 0.01 else A[1]
 				var x0: float = max(A[0], B[0]); var x1: float = min(A[2], B[2])
-				if x1 - x0 > 2.0: doors.append([false, wz, x0, x1])
+				if x1 - x0 > 2.0: doors.append([false, wz, x0, x1, i, j])
 	var cuts := {}    # wall key -> list of door centres
 	var door_pts := []
 	for dd in doors:
@@ -710,7 +710,7 @@ static func _house(o: Dictionary, fi: int) -> void:
 			m -= abs(t - (dd[2] + dd[3]) / 2.0) * 0.04
 			if m > bs: bs = m; best = t
 			t += 0.25
-		dd.append(best)
+		dd.insert(4, best)
 		door_pts.append(Vector3(c, 0, best) if vert else Vector3(best, 0, c))
 	# build wall segments: every room edge that is inside the house
 	var segs := {}
@@ -730,13 +730,44 @@ static func _house(o: Dictionary, fi: int) -> void:
 			if hcen - 0.8 - cur > 0.05: walls.append([sg[0], sg[1], cur, hcen - 0.8])
 			cur = hcen + 0.8
 		if hi - cur > 0.05: walls.append([sg[0], sg[1], cur, hi])
+	# one locked door per floor: a shortcut only something small can squeeze under
+	var lock_i := -1
+	var cand := range(doors.size())
+	for k in range(cand.size() - 1, 0, -1):
+		var r2 := rng.randi_range(0, k); var tmp = cand[k]; cand[k] = cand[r2]; cand[r2] = tmp
+	for di in cand:
+		var dd: Array = doors[di]
+		if rooms[dd[5]][4] == "main" or rooms[dd[6]][4] == "main": continue
+		var seen := {0: true}; var todo := [0]
+		while not todo.is_empty():
+			var a: int = todo.pop_back()
+			for k in doors.size():
+				if k == di: continue
+				var e: Array = doors[k]
+				for pr in [[e[5], e[6]], [e[6], e[5]]]:
+					if pr[0] == a and not seen.has(pr[1]): seen[pr[1]] = true; todo.append(pr[1])
+		if seen.size() == rooms.size(): lock_i = di; break
+	if lock_i >= 0:
+		var dd: Array = doors[lock_i]
+		o.locked = [dd[0], dd[1], dd[4]]
+		var lp: Vector3 = door_pts[lock_i]
+		var nrm := Vector3(1, 0, 0) if dd[0] else Vector3(0, 0, 1)
+		var along := Vector3(0, 0, 1) if dd[0] else Vector3(1, 0, 0)
+		for sgn: float in [-1.0, 1.0]:
+			var yp: Vector3 = lp + nrm * 1.3 * sgn + along * 1.1
+			o.props.append(["@yarn2", yp.x, yp.z, 0, "d", "yarn"])
+		o.coins.append(lp + nrm * 1.1 - along * 0.9)
 	# exit on the east wall of the front row
 	var ez := D + DF * 0.55
 	var keep := []
 	for r in o.props:
 		var ok := true
 		for dp in door_pts:
-			if Vector2(r[1] - dp.x, r[2] - dp.z).length() < 1.45 and not (String(r[4]).contains("n") and r[0].begins_with("rug")): ok = false
+			var big := false
+			for bp in ["bed", "bookcase", "lounge", "table", "kitchen", "desk", "washer", "dryer", "bathtub", "shower", "sofa", "cabinet"]:
+				if String(r[0]).begins_with(bp): big = true
+			var rad := 2.0 if big else 1.45
+			if Vector2(r[1] - dp.x, r[2] - dp.z).length() < rad and not (String(r[4]).contains("n") and r[0].begins_with("rug")): ok = false
 		if Vector2(r[1] - Wt, r[2] - ez).length() < 1.7: ok = false
 		if ok: keep.append(r)
 	o.props = keep
@@ -757,9 +788,10 @@ static func _house(o: Dictionary, fi: int) -> void:
 			for dp in door_pts: m = min(m, Vector2(dp.x - p.x, dp.z - p.z).length())
 			if m > bd: bd = m; bp = p
 		o.coins.append(bp)
-	# Granny visits every room through its doorways
+	# Granny visits every room through its open doorways
 	var pts: Array = o.granny.patrol
-	for dp in door_pts: pts.append(dp)
+	for k in door_pts.size():
+		if k != lock_i: pts.append(door_pts[k])
 	o.granny.patrol = pts
 	# the key
 	var need := "tall" if fi % 2 == 0 else "small"

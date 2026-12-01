@@ -12,6 +12,8 @@ var story_box: Control
 var ui: CanvasLayer
 var title_box: Control
 var hud: Control
+var difficulty := "NORMAL"
+var diff_buttons := {}
 var energy_box: Control
 var energy_fill: ColorRect
 var energy_label: Label
@@ -48,7 +50,7 @@ func _ready() -> void:
 
 func _inputs() -> void:
 	var map := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN],
-		"back": [KEY_SPACE], "power": [KEY_E], "turn_l": [KEY_Q], "turn_r": [KEY_F], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P], "mute": [KEY_M]}
+		"back": [KEY_SPACE], "power": [KEY_E], "turn_l": [KEY_Q], "turn_r": [KEY_F], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P], "mute": [KEY_M], "throw": [KEY_T]}
 	for act in map:
 		if not InputMap.has_action(act): InputMap.add_action(act)
 		for k in map[act]:
@@ -92,6 +94,12 @@ func _button(text: String, cb: Callable) -> Button:
 	return b
 
 func _build_ui() -> void:
+	var vl := CanvasLayer.new(); vl.layer = 0; add_child(vl)
+	var vig := ColorRect.new(); vig.set_anchors_preset(Control.PRESET_FULL_RECT); vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vs := Shader.new()
+	vs.code = "shader_type canvas_item;\nvoid fragment(){ vec2 d = UV - 0.5; float v = smoothstep(0.45, 0.85, length(d * vec2(1.0, 0.8))); COLOR = vec4(0.05, 0.03, 0.08, v * 0.55); }"
+	var vm := ShaderMaterial.new(); vm.shader = vs; vig.material = vm
+	vl.add_child(vig)
 	ui = CanvasLayer.new(); add_child(ui)
 	# HUD
 	hud = Control.new(); hud.set_anchors_preset(Control.PRESET_FULL_RECT); hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -108,7 +116,7 @@ func _build_ui() -> void:
 	tip_label = _label("", 20, Color("fff4dc"))
 	tip_panel.add_child(tip_label)
 	hud.add_child(tip_panel)
-	var keys := _label("WASD  sneak     CLICK object  become it     SPACE  back to thief     Q / F  turn     E  power / ride elevator     R  restart     ESC  pause", 17, Color(1, 1, 1, 0.75), 6)
+	var keys := _label("WASD sneak    CLICK become    SPACE thief    Q/F turn    E power / elevator    T or RIGHT-CLICK pebble    R restart    ESC pause", 16, Color(1, 1, 1, 0.75), 6)
 	keys.set_anchors_preset(Control.PRESET_CENTER_BOTTOM); keys.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	keys.position.y = -34
 	hud.add_child(keys)
@@ -136,6 +144,10 @@ func _build_ui() -> void:
 	key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	key_label.position = Vector2(0, -32)
 	energy_box.add_child(key_label)
+	var mm := MiniMap.new(); mm.game = self; mm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	mm.size = Vector2(260, 170); mm.position = Vector2(-280, -250)
+	hud.add_child(mm)
 	hud.visible = false
 	# room title card
 	card = VBoxContainer.new(); card.set_anchors_preset(Control.PRESET_CENTER); card.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -156,6 +168,15 @@ func _build_ui() -> void:
 	title_box.add_child(_spacer(20))
 	var play := _button("PLAY", func(): _show_story())
 	title_box.add_child(_center(play))
+	title_box.add_child(_spacer(8))
+	var drow := HBoxContainer.new(); drow.alignment = BoxContainer.ALIGNMENT_CENTER
+	drow.add_theme_constant_override("separation", 12)
+	for dn in ["EASY", "NORMAL", "HARD"]:
+		var db := _button(dn, func(): _set_diff(dn))
+		db.custom_minimum_size = Vector2(150, 46); db.add_theme_font_size_override("font_size", 22)
+		drow.add_child(db); diff_buttons[dn] = db
+	title_box.add_child(drow)
+	_set_diff("NORMAL")
 	title_box.add_child(_spacer(10))
 	title_box.add_child(_label("WASD to sneak   ·   CLICK an object to become it   ·   SPACE to turn back", 20, Color(1, 1, 1, 0.7), 6))
 	title_box.add_child(_label("A game for GitHub Game Off 2026 · theme: SHIFT", 16, Color(1, 1, 1, 0.45), 4))
@@ -204,6 +225,11 @@ func _center(c: Control) -> Control:
 	var m := CenterContainer.new(); m.add_child(c); return m
 
 # ---------------------------------------------------------------- flow
+func _set_diff(d: String) -> void:
+	difficulty = d
+	for k in diff_buttons:
+		diff_buttons[k].modulate = Color.WHITE if k == d else Color(1, 1, 1, 0.45)
+
 func _show_title() -> void:
 	state = "title"
 	if room: room.queue_free(); room = null
@@ -357,6 +383,7 @@ func update_hud() -> void:
 	else:
 		key_label.text = ""
 	t += "\nSecret  %s" % ("★ found!" if room.denture_got else "?")
+	t += "\nPebbles  %d" % room.pebbles
 	t += "\nStars  %d" % total_stars()
 	info_label.text = t
 

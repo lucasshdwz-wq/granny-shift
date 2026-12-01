@@ -84,6 +84,7 @@ func _ready() -> void:
 	nav.navigation_mesh = nm
 	add_child(nav)
 	_build_shell()
+	_build_plan()
 	_build_props()
 	_build_window()
 	_build_door()
@@ -191,6 +192,36 @@ func _build_shell() -> void:
 	var edge := Toy.mat(Color("2b2230"), 0.8)
 	var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(W + 0.4, 0.42, 0.06)); mi.material_override = edge
 	mi.position = Vector3(W / 2, -0.19, D + 0.13); add_child(mi)
+
+## Side rooms: coloured floors with a faint name, low walls (tall enough inside to block sight).
+func _build_plan() -> void:
+	var outdoor: bool = data.get("outdoor", false)
+	var wmat := Toy.mat(Color("3f6b34") if outdoor else data.panel, 0.85)
+	var cap := Toy.mat(Color("2f5428") if outdoor else data.paper[0], 0.7)
+	for w in data.get("walls", []):
+		var sb := StaticBody3D.new()
+		sb.collision_layer = Prop.L_SOLID; sb.collision_mask = 0
+		var hgt := 0.9 if outdoor else 1.0
+		var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(w[2], hgt, w[3])); mi.material_override = wmat
+		mi.position.y = hgt / 2.0; sb.add_child(mi)
+		var top := MeshInstance3D.new(); top.mesh = Toy.boxm(Vector3(w[2] + 0.04, 0.06, w[3] + 0.04)); top.material_override = cap
+		top.position.y = hgt; sb.add_child(top)
+		var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(w[2], 2.2, w[3]); cs.shape = bs
+		cs.position.y = 1.1; sb.add_child(cs)
+		nav.add_child(sb)
+		sb.position = Vector3(w[0], 0, w[1])
+	for z in data.get("zones", []):
+		var sx: float = z[2] - z[0]; var sz: float = z[3] - z[1]
+		var mi := MeshInstance3D.new(); mi.mesh = Toy.boxm(Vector3(sx - 0.1, 0.01, sz - 0.1))
+		mi.material_override = Toy.mat(Levels.ZONE_FLOOR.get(z[4], Color.GRAY), 0.9)
+		mi.position = Vector3(z[0] + sx / 2.0, 0.006, z[1] + sz / 2.0)
+		add_child(mi)
+		var lb := Label3D.new()
+		lb.text = {"veggie": "VEGGIE PATCH", "storage": "STORAGE", "lounge": "TV ROOM"}.get(z[4], String(z[4]).to_upper())
+		lb.font_size = 96; lb.pixel_size = 0.006; lb.modulate = Color(1, 1, 1, 0.22); lb.outline_size = 0
+		lb.rotation_degrees.x = -90
+		lb.position = Vector3(z[0] + sx / 2.0, 0.02, z[1] + sz - 0.55 if sz < sx else z[1] + sz / 2.0)
+		add_child(lb)
 
 func _build_props() -> void:
 	for row in data.props:

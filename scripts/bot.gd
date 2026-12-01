@@ -14,6 +14,7 @@ func _ready() -> void:
 	if mode == "route": await route_all()
 	elif mode == "catch": await catch_test()
 	elif mode == "shots": await shots()
+	elif mode == "all": await all_rooms()
 	say("DONE")
 	get_tree().quit()
 
@@ -232,3 +233,18 @@ func shots() -> void:
 	room()._use_power()
 	await get_tree().create_timer(1.0).timeout
 	await snap("r5_dark")
+
+func all_rooms() -> void:
+	game.start_game(0)
+	for i in Levels.ROOMS.size():
+		if i != 0: game.load_room(i)
+		await wait_room(i)
+		calm()
+		await get_tree().create_timer(1.5).timeout
+		await snap("a%d" % (i + 1)); say("shot %d" % i)
+		room().follow = false
+		room().cam.fov = 60
+		room().cam.global_position = Vector3(room().W / 2, 16, 9.0)
+		room().cam.look_at(Vector3(room().W / 2, 0, 3.0))
+		await get_tree().create_timer(0.3).timeout
+		await snap("o%d" % (i + 1))

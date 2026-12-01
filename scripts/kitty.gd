@@ -12,7 +12,7 @@ var agent: NavigationAgent3D
 var mark: Label3D
 var _t := 0.0
 var _wait := 0.0
-var _cd := 5.0            # starts calm so it can't spot you the moment you arrive
+var _cd := 8.0            # starts calm so it can't spot you the moment you arrive
 var _sniff := 0.0
 var sleep_t := 0.0
 var speed := 1.5
@@ -53,7 +53,7 @@ func _physics_process(dt: float) -> void:
 		parts.body.rotation.z = lerp(parts.body.rotation.z, 1.3, 0.1)
 		if sleep_t <= 0.0: parts.body.rotation.z = 0.0
 		return
-	mark.visible = _cd > 1.5 and _cd < 5.0
+	mark.visible = _cd > 1.5 and _cd < 8.0
 	_look()
 	var v := Vector3.ZERO
 	if _wait > 0.0:
